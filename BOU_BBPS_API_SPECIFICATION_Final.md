@@ -147,22 +147,6 @@ Defined once here; API sections list these fields without repeating their defini
 | `unitPricePaisePerL` | Integer | Pump price in paise per litre |
 | `errorCode`, `errorMessage` | String(16), String(128) | Error code (Error Catalogue) and text; webhook answers use `errorCode` String(32) |
 
-### Repeat safety
-
-Every request can be resent safely; a resend gets the original answer.
-
-| API | Key | Behaviour |
-| :--- | :--- | :--- |
-| `API-BLR-BOU-01` | `stationCode` + `requestId` | The BOU replays its stored answer |
-| `API-BOU-BBPS-01` | `head.refId` | Same answer and token. Same vehicle, station, dispenser and lane with an `ISSUED` token: that token again |
-| `API-BLR-BOU-02` | `stationCode` + `triggerId` | The BOU saves `triggerId` with the `refId` it uses before calling BBPS, and replays the saved verdict |
-| `API-BOU-BBPS-02` | `head.refId`, or `precheckRefId` + `triggerId` | Original verdict, even if the BOU lost its record |
-| `API-BBPS-BOU-02` (E2) | `head.refId`, `txn.txnReferenceId` | Handled once; at most one successful payment per `precheckRefId`; a repeat gets the same acknowledgement and no second E3 or payment credit |
-| `API-BOU-BBPS-03` (E3) | `head.refId` | Original acknowledgement |
-| `API-BOU-BLR-01` | `creditId` | Same answer and `invoiceNumber` |
-| `API-BBPS-BOU-01` | `head.refId` | Handled once |
-| `API-BOU-BLR-02` | `notificationId` | Same answer |
-
 ---
 
 ## Forecourt Rules
