@@ -40,9 +40,14 @@ sequenceDiagram
         Note over BLR: Vehicle arrives at lane, FASTag RFID captures fastagId (optional ANPR for reg. no.)
         BLR->>BOU: API-BLR-BOU-01: Fuel Precheck Initiation
         BOU->>BBPS: API-BOU-BBPS-01: Vehicle Fuel Precheck
-        BBPS-->>BOU: eligible + precheckRefId + limit + fuel.fuelType (0000) or FA01-FA06
-        BOU-->>BLR: SUCCESS (precheckRefId + limit + fuel.fuelType) or NOT_ELIGIBLE
-        Note over BLR: Dispenser controller preset up to authorized limit & fuel.fuelType
+        alt Path A (Happy Path) - Vehicle eligible
+            BBPS-->>BOU: eligible + precheckRefId + limit + fuel.fuelType (0000)
+            BOU-->>BLR: SUCCESS (precheckRefId + limit + fuel.fuelType)
+            Note over BLR: Dispenser controller preset up to authorized limit & fuel.fuelType
+        else Path B (Failure Path) - Not eligible or precheck error
+            BBPS-->>BOU: NOT_ELIGIBLE (FA01-FA06) or timeout
+            BOU-->>BLR: NOT_ELIGIBLE / ERROR (no preset, manual payment)
+        end
     end
 
     rect rgb(240, 250, 240)
