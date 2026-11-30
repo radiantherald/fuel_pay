@@ -58,7 +58,7 @@ sequenceDiagram
             BOU->>BBPS: API-BOU-BBPS-02: Fuel Payment Trigger
             BBPS-->>BOU: ACCEPTED (0000) or REJECTED (TRG01-TRG07)
             BOU-->>BLR: ACCEPTED (payment started, not yet paid) or REJECTED
-            opt Token ACCEPTED (only if step 7 ACCEPTED, skipped on TRG01-TRG07)
+            opt Token ACCEPTED (only if step 9 ACCEPTED, skipped on TRG01-TRG07)
                 BBPS->>COU: Request payment for locked token
             end
         else Path B (Failure Path) - BOU rejects (lane, fuelType, amount or meter mismatch)
