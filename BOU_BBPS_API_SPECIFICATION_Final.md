@@ -1,6 +1,6 @@
 # Fuel AutoPay API Specification: Biller Forecourt ↔ BOU ↔ BBPS
 
-Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations using vehicle identification (FASTag RFID, with an ANPR camera that may optionally capture the vehicle registration number) linked to a customer's payment mandate. Four participants interact across three stages (**Stage 1 - Precheck and Presetting**, **Stage 2 - Fuel Dispensing**, and **Stage 3 - Payment**):
+Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations using vehicle identification (FASTag RFID, with an ANPR camera that may optionally capture the vehicle registration number) linked to a customer's payment mandate. Core session, device, and payment fields are kept vertical-agnostic, while all fuel-exclusive data elements are grouped under a `fuel` object (`fuel.*`) so the same specification can be extended to other verticals (such as EV charging or contactless metro ticketing). Four participants interact across three stages (**Stage 1 - Precheck and Presetting**, **Stage 2 - Fuel Dispensing**, and **Stage 3 - Payment**):
 
 * **Biller Forecourt**: The fuel retailer's edge gateway and pump controller at the station.
 * **BOU (Biller Operating Unit)**: The TSP gateway bridging the Biller Forecourt and BBPS.
@@ -40,20 +40,20 @@ sequenceDiagram
         Note over BLR: Vehicle arrives at lane, FASTag RFID captures fastagId (optional ANPR for reg. no.)
         BLR->>BOU: API-BLR-BOU-01: Fuel Precheck Initiation
         BOU->>BBPS: API-BOU-BBPS-01: Vehicle Fuel Precheck
-        BBPS-->>BOU: eligible + precheckRefId + limit + fuelType (0000) or FA01-FA06
-        BOU-->>BLR: SUCCESS (precheckRefId + limit + fuelType) or NOT_ELIGIBLE
-        Note over BLR: Dispenser controller preset up to authorized limit & fuelType
+        BBPS-->>BOU: eligible + precheckRefId + limit + fuel.fuelType (0000) or FA01-FA06
+        BOU-->>BLR: SUCCESS (precheckRefId + limit + fuel.fuelType) or NOT_ELIGIBLE
+        Note over BLR: Dispenser controller preset up to authorized limit & fuel.fuelType
     end
 
     rect rgb(240, 250, 240)
         Note over BLR,COU: Stage 2 - Fuel Dispensing
         Note over BLR: Vehicle confirmed at nozzle, fuels up to preset or ceiling
-        BLR->>BOU: API-BLR-BOU-02: Fuelling Completion & Trigger (fuelType, volume, amount, totalizer)
+        BLR->>BOU: API-BLR-BOU-02: Fuelling Completion & Trigger (fuel.*, amountPaise)
         alt Path A (Happy Path) - BOU checks pass
             BOU->>BBPS: API-BOU-BBPS-02: Fuel Payment Trigger
             BBPS-->>BOU: ACCEPTED (0000) or REJECTED (TRG01-TRG07)
             BOU-->>BLR: ACCEPTED (payment started, not yet paid) or REJECTED
-            opt Token ACCEPTED
+            opt Token ACCEPTED (only if step 7 ACCEPTED, skipped on TRG01-TRG07)
                 BBPS->>COU: Request payment for locked token
             end
         else Path B (Alternate Path) - BOU rejects (lane, fuelType, amount or meter mismatch)
@@ -87,7 +87,7 @@ sequenceDiagram
 
 # Stage 1 - Precheck and Presetting
 
-Vehicle arrives at the forecourt lane; the FASTag RFID reader captures the vehicle's `fastagId` (when exactly one tag is read in the lane's zone), and an ANPR camera may optionally capture the vehicle registration number.
+Vehicle arrives at the forecourt lane; the FASTag RFID reader captures the vehicle's `fastagId` (where exactly one tag is read in the lane's zone), and an ANPR camera may optionally capture the vehicle registration number.
 
 ## API-BLR-BOU-01: Fuel Precheck Initiation
 
@@ -97,35 +97,37 @@ Vehicle arrives at the forecourt lane; the FASTag RFID reader captures the vehic
 
 Sent when a vehicle's tag is read for a specific pump (at the pump, or when the vehicle joins that pump's queue), before the nozzle is authorised. The BOU verifies the device, asks BBPS (`API-BOU-BBPS-01`) and answers with the token and how to set the pump.
 
-### Request
+### Request Schema
 
 ```json
 {
   "requestId": "REQ-ST1-20261126-00101",
   "stationCode": "IOCL-KA-001",
   "laneNumber": 1,
-  "dispenserId": "DISP-01",
   "deviceId": "DEV-IOCL-KA-001-01",
   "fastagId": "34161FA82032D6980000A001",
+  "fuel": {
+    "dispenserId": "DISP-01"
+  },
   "timestamp": "2026-11-26T07:15:30.120Z",
   "signature": "<64 hex characters>"
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `requestId` | String(64) | Yes | Precheck ID, unique within the station; repeated unchanged on a resend |
-| `stationCode` | String(32) | Yes | OMC station (outlet) code |
+| `stationCode` | String(32) | Yes | Station (outlet) code |
 | `laneNumber` | Integer | Yes | Lane of the pump the vehicle is at or queued for; the token is bound to station, dispenser and lane |
-| `dispenserId` | String(32) | Yes | Dispenser identifier |
 | `deviceId` | String(32) | Yes | Device registered with the BOU at device onboarding |
 | `fastagId` | String(24) | Yes | FASTag ID (EPC): 24 hex characters, upper case |
+| `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this send or attempt |
 | `signature` | String(64) | Yes | Hex HMAC-SHA256 device signature |
 
-### Response
+### Response Schema
 
 *Success path (`SUCCESS`):*
 
@@ -134,9 +136,11 @@ Sent when a vehicle's tag is read for a specific pump (at the pump, or when the 
   "responseCode": "SUCCESS",
   "eligible": true,
   "precheckRefId": "FAPC20261126000777",
-  "fillType": "AMOUNT",
   "availableLimitPaise": 150000,
-  "fuelType": "PETROL",
+  "fuel": {
+    "fillType": "AMOUNT",
+    "fuelType": "PETROL"
+  },
   "validitySeconds": 180,
   "expiresAt": "2026-11-26T07:18:31.450Z",
   "timestamp": "2026-11-26T07:15:31.450Z"
@@ -154,16 +158,16 @@ Sent when a vehicle's tag is read for a specific pump (at the pump, or when the 
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `responseCode` | String(16) | Yes | `SUCCESS`, `NOT_ELIGIBLE` or `ERROR` |
 | `eligible` | Boolean | Yes | `true` only for `SUCCESS` |
 | `precheckRefId` | String(64) | Cond | If eligible. The token issued by BBPS (opaque to the biller), sent back in the trigger |
-| `fillType` | String(16) | Cond | If eligible. `AMOUNT`: preset the pump to `availableLimitPaise`. `FULL_TANK`: fill until the tank is full, stopping at `availableLimitPaise` if it is reached first |
 | `availableLimitPaise` | Integer | Cond | If eligible. The most the pump may dispense (in paise): the preset for `AMOUNT`, the ceiling for `FULL_TANK` (rule in `API-BOU-BBPS-01`) |
-| `fuelType` | String(8) | Cond | If eligible. The registered fuel family (`PETROL` or `DIESEL`); the pump opens only this family's nozzles, and the grade (e.g. XP95) is chosen at the pump |
+| `fuel.fillType` | String(16) | Cond | If eligible. `AMOUNT`: preset the pump to `availableLimitPaise`. `FULL_TANK`: fill until the tank is full, stopping at `availableLimitPaise` if it is reached first |
+| `fuel.fuelType` | String(8) | Cond | If eligible. The registered fuel family (`PETROL` or `DIESEL`); the pump opens only this family's nozzles, and the grade (e.g. XP95) is chosen at the pump |
 | `validitySeconds` | Integer | Cond | If eligible. Token life in seconds; the trigger must arrive within it. The pump's start timeout is separate |
 | `expiresAt` | String (ISO 8601, UTC) | Cond | If eligible. The same deadline as an absolute time, set by BBPS |
 | `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (Appendix B: Error Catalogue) |
@@ -179,14 +183,14 @@ Sent when a vehicle's tag is read for a specific pump (at the pump, or when the 
 
 ### Purpose
 
-The BOU verifies the device signature itself (it isn't forwarded) and passes the pump's `stationCode`, `dispenserId`, `laneNumber` and `fastagId` unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimitPaise`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
+The BOU verifies the device signature itself (it isn't forwarded) and passes the pump's `stationCode`, `laneNumber`, `fastagId` and `fuel.dispenserId` unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimitPaise`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
 
-* **`availableLimitPaise`**: for `AMOUNT`, the lowest of the customer's configured fill amount, the hard cap and the amount available under the configured customer payment model (see Open Items); the pump is preset to it. For `FULL_TANK`, the lowest of the hard cap and the amount available; the pump stops there if the tank isn't full first.
+* **`availableLimitPaise`**: for `fuel.fillType = AMOUNT`, the lowest of the customer's configured fill amount, the hard cap and the amount available under the configured customer payment model (see Open Items); the pump is preset to it. For `fuel.fillType = FULL_TANK`, the lowest of the hard cap and the amount available; the pump stops there if the tank isn't full first.
 * **Hard cap**: the most any single fill can cost: `1000000` paise (₹10,000) by default, configurable up to `1500000` paise (₹15,000).
 * **No answer within 180 s**: the BOU answers the pump `SYSTEM_TIMEOUT`, and keeps resending in the background with the same `head.refId`.
 * Active-token rule (`FA05`): see Appendix C: Token Lifecycle. Downstream payment-availability timeout (`FA06`): 180 s.
 
-### Request
+### Request Schema
 
 ```json
 {
@@ -199,15 +203,17 @@ The BOU verifies the device signature itself (it isn't forwarded) and passes the
   },
   "billerId": "IOCL00001",
   "stationCode": "IOCL-KA-001",
-  "dispenserId": "DISP-01",
   "laneNumber": 1,
-  "fastagId": "34161FA82032D6980000A001"
+  "fastagId": "34161FA82032D6980000A001",
+  "fuel": {
+    "dispenserId": "DISP-01"
+  }
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | Fixed-length 35-char reference ID generated by the sender; unchanged on resends |
 | `head.msgId` | String(35) | Yes | Fixed-length 35-char message ID; unique per send |
@@ -215,12 +221,12 @@ The BOU verifies the device signature itself (it isn't forwarded) and passes the
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Request send timestamp with Indian offset |
 | `head.ver` | String(4) | Yes | BBPS protocol version (`1.0`) |
 | `billerId` | String(32) | Yes | Central BBPS biller ID |
-| `stationCode` | String(32) | Yes | OMC station (outlet) code |
-| `dispenserId` | String(32) | Yes | Dispenser identifier |
+| `stationCode` | String(32) | Yes | Station (outlet) code |
 | `laneNumber` | Integer | Yes | Pump lane number |
 | `fastagId` | String(24) | Yes | FASTag ID (EPC): 24 hex characters, upper case |
+| `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
 
-### Response
+### Response Schema
 
 *Success path (`eligible: true`):*
 
@@ -233,9 +239,11 @@ The BOU verifies the device signature itself (it isn't forwarded) and passes the
   },
   "eligible": true,
   "precheckRefId": "FAPC20261126000777",
-  "fillType": "AMOUNT",
-  "fuelType": "PETROL",
   "availableLimitPaise": 150000,
+  "fuel": {
+    "fillType": "AMOUNT",
+    "fuelType": "PETROL"
+  },
   "validitySeconds": 180,
   "expiresAt": "2026-11-26T12:48:30+05:30",
   "rspCd": "0000"
@@ -257,18 +265,18 @@ The BOU verifies the device signature itself (it isn't forwarded) and passes the
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | Echoed `head.refId` from the request |
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Response timestamp with Indian offset |
 | `head.ver` | String(4) | Yes | BBPS protocol version (`1.0`) |
 | `eligible` | Boolean | Yes | Eligibility verdict |
 | `precheckRefId` | String(35) | Cond | If eligible. Token created in the registry (`ISSUED`) |
-| `fillType` | String(16) | Cond | If eligible. `AMOUNT` or `FULL_TANK` |
-| `fuelType` | String(8) | Cond | If eligible. Registered fuel family (`PETROL` or `DIESEL`) |
 | `availableLimitPaise` | Integer | Cond | If eligible. Maximum authorized amount in paise |
+| `fuel.fillType` | String(16) | Cond | If eligible. `AMOUNT` or `FULL_TANK` |
+| `fuel.fuelType` | String(8) | Cond | If eligible. Registered fuel family (`PETROL` or `DIESEL`) |
 | `validitySeconds` | Integer | Cond | If eligible. Token life in seconds, counted from this response (e.g. `180`) |
 | `expiresAt` | String (ISO 8601, +05:30) | Cond | If eligible. The same deadline as an absolute time |
 | `declineReason` | String(32) | Cond | If not eligible (Appendix B: Error Catalogue) |
@@ -286,7 +294,7 @@ The BOU verifies the device signature itself (it isn't forwarded) and passes the
 
 Sent at nozzle hang-up for every fill that dispensed fuel (0 ml hang-ups do not trigger a payment). A preset is only a ceiling: the customer pays for what was dispensed.
 
-| Fill | `fillType` | Pump preset | `amountPaise` |
+| Fill | `fuel.fillType` | Pump preset | `amountPaise` |
 | :--- | :--- | :--- | :--- |
 | Recurring fixed amount (e.g. ₹300) | `AMOUNT` | `30000` | Actual, up to `30000` (less if the tank fills first or the customer stops early) |
 | Single-visit fixed amount (e.g. ₹500) | `AMOUNT` | `50000` | Actual, up to `50000` |
@@ -296,58 +304,60 @@ The BOU runs these checks, then forwards the values to BBPS unchanged (`API-BOU-
 
 | Check | Rule | `rejectReason` |
 | :--- | :--- | :--- |
-| Station, dispenser and lane | `stationCode`, `dispenserId` and `laneNumber` match the precheck and the device's registration | `WRONG_DISPENSER` |
-| Fuel | `fuelType` equals the precheck's `fuelType` | `PRODUCT_MISMATCH` |
-| Amount | `amountPaise` is more than 0, and `volumeMl × unitPricePaisePerL` differs from `1000 × amountPaise` by at most `unitPricePaisePerL` (one millilitre's worth), calculated in 64-bit integers | `AMOUNT_MISMATCH` |
-| Meter | `endTotalizerMl − startTotalizerMl` (adding the totalizer's rollover value if it wrapped) equals `volumeMl` within the dispenser's totalizer step | `METER_MISMATCH` |
+| Station, dispenser and lane | `stationCode`, `fuel.dispenserId` and `laneNumber` match the precheck and the device's registration | `WRONG_DISPENSER` |
+| Fuel | `fuel.fuelType` equals the precheck's `fuel.fuelType` | `PRODUCT_MISMATCH` |
+| Amount | `amountPaise` is more than 0, and `fuel.volumeMl × fuel.unitPricePaisePerL` differs from `1000 × amountPaise` by at most `fuel.unitPricePaisePerL` (one millilitre's worth), calculated in 64-bit integers | `AMOUNT_MISMATCH` |
+| Meter | `fuel.endTotalizerMl − fuel.startTotalizerMl` (adding the totalizer's rollover value if it wrapped) equals `fuel.volumeMl` within the dispenser's totalizer step | `METER_MISMATCH` |
 
-### Request
+### Request Schema
 
 ```json
 {
   "triggerId": "TRG-ST1-20261126-0992",
   "precheckRefId": "FAPC20261126000777",
   "stationCode": "IOCL-KA-001",
-  "dispenserId": "DISP-01",
   "laneNumber": 1,
-  "nozzleId": "NZ-01-MS",
   "deviceId": "DEV-IOCL-KA-001-01",
-  "fuelType": "PETROL",
-  "volumeMl": 14600,
-  "unitPricePaisePerL": 10250,
   "amountPaise": 149650,
-  "startTotalizerMl": 104500000,
-  "endTotalizerMl": 104514600,
   "startedAt": "2026-11-26T07:18:10.000Z",
   "completedAt": "2026-11-26T07:22:45.000Z",
+  "fuel": {
+    "dispenserId": "DISP-01",
+    "nozzleId": "NZ-01-MS",
+    "fuelType": "PETROL",
+    "volumeMl": 14600,
+    "unitPricePaisePerL": 10250,
+    "startTotalizerMl": 104500000,
+    "endTotalizerMl": 104514600
+  },
   "timestamp": "2026-11-26T07:22:45.300Z",
   "signature": "<64 hex characters>"
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `triggerId` | String(64) | Yes | Biller's sale ID, unique within the station; the same on every resend |
 | `precheckRefId` | String(64) | Yes | The token issued at precheck |
-| `stationCode` | String(32) | Yes | OMC station (outlet) code |
-| `dispenserId` | String(32) | Yes | Dispenser identifier |
+| `stationCode` | String(32) | Yes | Station (outlet) code |
 | `laneNumber` | Integer | Yes | Lane the fuel was delivered to |
-| `nozzleId` | String(32) | Yes | Nozzle used |
 | `deviceId` | String(32) | Yes | Device registered with the BOU at device onboarding |
-| `fuelType` | String(8) | Yes | Family dispensed (`PETROL` or `DIESEL`). The outlet maps its grades to the family (e.g. `MS` and `XP95` are `PETROL`, `HSD` is `DIESEL`) |
-| `volumeMl` | Integer | Yes | Dispensed volume in millilitres |
-| `unitPricePaisePerL` | Integer | Yes | Pump price in paise per litre |
 | `amountPaise` | Integer | Yes | Sale amount in paise; more than 0 |
-| `startTotalizerMl` | Long | Yes | Nozzle totalizer reading before the fill (mL) |
-| `endTotalizerMl` | Long | Yes | Nozzle totalizer reading after the fill (mL) |
 | `startedAt` | String (ISO 8601, UTC) | Yes | Timestamp when nozzle was lifted (flow started) |
 | `completedAt` | String (ISO 8601, UTC) | Yes | Timestamp when nozzle was hung up |
+| `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
+| `fuel.nozzleId` | String(32) | Yes | Fuel nozzle used |
+| `fuel.fuelType` | String(8) | Yes | Family dispensed (`PETROL` or `DIESEL`). The outlet maps its grades to the family (e.g. `MS` and `XP95` are `PETROL`, `HSD` is `DIESEL`) |
+| `fuel.volumeMl` | Integer | Yes | Dispensed volume in millilitres |
+| `fuel.unitPricePaisePerL` | Integer | Yes | Pump price in paise per litre |
+| `fuel.startTotalizerMl` | Long | Yes | Nozzle totalizer reading before the fill (mL) |
+| `fuel.endTotalizerMl` | Long | Yes | Nozzle totalizer reading after the fill (mL) |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this send or attempt |
 | `signature` | String(64) | Yes | Hex HMAC-SHA256 device signature |
 
-### Response
+### Response Schema
 
 *Success path (`ACCEPTED`):*
 
@@ -374,9 +384,9 @@ The BOU runs these checks, then forwards the values to BBPS unchanged (`API-BOU-
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `statusCode` | String(16) | Yes | `ACCEPTED` (payment started, not yet paid), `REJECTED` (token closed; collect payment the normal way while the vehicle is still at the pump) or `ERROR` (outcome unknown; resend) |
 | `triggerId` | String(64) | Yes | Echoed, so the gateway can clear its outbox |
@@ -395,19 +405,19 @@ The BOU runs these checks, then forwards the values to BBPS unchanged (`API-BOU-
 
 ### Purpose
 
-The BOU passes the pump's `triggerId`, `stationCode`, `dispenserId`, `laneNumber`, `amountPaise`, `fuelType`, `volumeMl` and `unitPricePaisePerL` unchanged. BBPS checks in this order and stops at the first failure:
+The BOU passes the pump's `triggerId`, `stationCode`, `laneNumber`, `amountPaise`, `fuel.dispenserId`, `fuel.fuelType`, `fuel.volumeMl` and `fuel.unitPricePaisePerL` unchanged. BBPS checks in this order and stops at the first failure:
 
 1. `TRG01`: the token exists.
 2. `TRG06`: it hasn't expired.
 3. `TRG07`: it hasn't been closed.
 4. `TRG04`: it isn't already used by another sale.
 5. `TRG02`: biller, station, dispenser and lane match the precheck.
-6. `TRG05`: `fuelType` matches the token.
+6. `TRG05`: `fuel.fuelType` matches the token.
 7. `TRG03`: `amountPaise` is at most `availableLimitPaise`.
 
 When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, then requests the payment from the COU under the configured customer payment model (see Open Items). Code meanings and token effects: Appendix B: Error Catalogue.
 
-### Request
+### Request Schema
 
 ```json
 {
@@ -422,10 +432,10 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
   "triggerId": "TRG-ST1-20261126-0992",
   "billerId": "IOCL00001",
   "stationCode": "IOCL-KA-001",
-  "dispenserId": "DISP-01",
   "laneNumber": 1,
   "amountPaise": 149650,
-  "fuelDetails": {
+  "fuel": {
+    "dispenserId": "DISP-01",
     "fuelType": "PETROL",
     "volumeMl": 14600,
     "unitPricePaisePerL": 10250
@@ -433,9 +443,9 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | Fixed-length 35-char reference ID generated by the sender; unchanged on resends |
 | `head.msgId` | String(35) | Yes | Fixed-length 35-char message ID; unique per send |
@@ -445,15 +455,15 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 | `precheckRefId` | String(35) | Yes | The token issued at precheck |
 | `triggerId` | String(64) | Yes | Biller's sale ID, unique within the station |
 | `billerId` | String(32) | Yes | Central BBPS biller ID |
-| `stationCode` | String(32) | Yes | OMC station (outlet) code |
-| `dispenserId` | String(32) | Yes | Dispenser identifier |
+| `stationCode` | String(32) | Yes | Station (outlet) code |
 | `laneNumber` | Integer | Yes | Pump lane number |
 | `amountPaise` | Integer | Yes | Sale amount in paise |
-| `fuelDetails.fuelType` | String(8) | Yes | Fuel family dispensed (`PETROL` or `DIESEL`) |
-| `fuelDetails.volumeMl` | Integer | Yes | Dispensed volume in millilitres |
-| `fuelDetails.unitPricePaisePerL` | Integer | Yes | Pump price in paise per litre |
+| `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
+| `fuel.fuelType` | String(8) | Yes | Fuel family dispensed (`PETROL` or `DIESEL`) |
+| `fuel.volumeMl` | Integer | Yes | Dispensed volume in millilitres |
+| `fuel.unitPricePaisePerL` | Integer | Yes | Pump price in paise per litre |
 
-### Response
+### Response Schema
 
 *Success path (`ACCEPTED`):*
 
@@ -483,9 +493,9 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | Echoed `head.refId` from the request |
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Response timestamp with Indian offset |
@@ -505,7 +515,7 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 
 After the COU collects the payment under the configured customer payment model (see Open Items), it sends the BillPaymentRequest (E1). BBPS accepts it only for a `TRIGGERED` token, moves the token to `IN_PROGRESS` and forwards it here. The BOU answers E3 `FAILURE` if the amount differs from the trigger's `amountPaise`, if the token isn't a sale the BOU accepted, or if the sale is already declined or closed. If E2 can't be delivered or acknowledged, BBPS declines the payment (see Appendix C: Token Lifecycle and Appendix B: Error Catalogue).
 
-### Request
+### Request Schema
 
 ```json
 {
@@ -542,9 +552,9 @@ After the COU collects the payment under the configured customer payment model (
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | Fixed-length 35-char reference ID generated by the COU; unchanged end to end |
 | `head.msgId` | String(35) | Yes | Fixed-length 35-char message ID; unique per send |
@@ -564,7 +574,7 @@ After the COU collects the payment under the configured customer payment model (
 | `paymentMethod.quickPay` | String(3) | Yes | `Yes` |
 | `paymentMethod.splitPay` | String(3) | Yes | `No` |
 
-### Response
+### Response Schema
 
 BBPS acknowledgement (see Appendix A: Common Conventions).
 
@@ -579,9 +589,9 @@ BBPS acknowledgement (see Appendix A: Common Conventions).
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | Echoed `head.refId` from the request |
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Acknowledgement timestamp with Indian offset |
@@ -606,7 +616,7 @@ The BOU's answer to E2. It is sent before the payment credit (`API-BOU-BLR-01`) 
 
 A late (`BOU003`) or malformed (`BOU002`) E3 also ends in a decline, and the BOU sends no payment credit.
 
-### Request
+### Request Schema
 
 ```json
 {
@@ -631,9 +641,9 @@ A late (`BOU003`) or malformed (`BOU002`) E3 also ends in a decline, and the BOU
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | E2's `head.refId`, unchanged |
 | `head.msgId` | String(35) | Yes | Fixed-length 35-char message ID; unique per send |
@@ -648,7 +658,7 @@ A late (`BOU003`) or malformed (`BOU002`) E3 also ends in a decline, and the BOU
 | `billerResponse.billerTxnRef` | String(35) | Yes | BOU's internal transaction reference |
 | `billerResponse.approvalRefNum` | String(35) | Yes | BOU's approval reference, at least 8 characters; sent to the biller in the payment credit (`AB123456` on `FAILURE`) |
 
-### Response
+### Response Schema
 
 BBPS acknowledgement (see Appendix A: Common Conventions).
 
@@ -663,9 +673,9 @@ BBPS acknowledgement (see Appendix A: Common Conventions).
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | Echoed `head.refId` from the request |
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Acknowledgement timestamp with Indian offset |
@@ -683,7 +693,7 @@ BBPS acknowledgement (see Appendix A: Common Conventions).
 
 Tells the biller the sale is paid. It is sent only after BBPS has accepted the BOU's E3 `SUCCESS`, so the payment is final even if BBPS can't reach the COU. The biller marks the sale paid, issues the GST invoice and, if it holds vehicles until payment, releases the lane. It confirms the payment, not the settlement: the dealer is paid later through the BOU, in the BBPS settlement cycle. If it reaches the gateway before the trigger's answer, it counts as that answer (`ACCEPTED`).
 
-### Request
+### Request Schema
 
 ```json
 {
@@ -691,35 +701,37 @@ Tells the biller the sale is paid. It is sent only after BBPS has accepted the B
   "triggerId": "TRG-ST1-20261126-0992",
   "precheckRefId": "FAPC20261126000777",
   "stationCode": "IOCL-KA-001",
-  "dispenserId": "DISP-01",
-  "nozzleId": "NZ-01-MS",
   "bbpsTxnRefId": "PP0163308812AB34CD56",
   "amountPaise": 149650,
   "paymentStatus": "SUCCESS",
   "approvalRefNum": "AP2611261253001",
   "paidAt": "2026-11-26T07:23:01.800Z",
+  "fuel": {
+    "dispenserId": "DISP-01",
+    "nozzleId": "NZ-01-MS"
+  },
   "timestamp": "2026-11-26T07:23:02.100Z"
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `creditId` | String(64) | Yes | `CRD-` + the BBPS `txnReferenceId`; the same on every retry and for a repeated E2 |
 | `triggerId` | String(64) | Yes | Biller's sale ID from the trigger |
 | `precheckRefId` | String(64) | Yes | The token issued at precheck |
-| `stationCode` | String(32) | Yes | OMC station (outlet) code |
-| `dispenserId` | String(32) | Yes | Dispenser identifier |
-| `nozzleId` | String(32) | Yes | Nozzle used |
+| `stationCode` | String(32) | Yes | Station (outlet) code |
 | `bbpsTxnRefId` | String(64) | Yes | BBPS `txnReferenceId`; used for complaints and settlement |
 | `amountPaise` | Integer | Yes | Amount paid in paise; equals the trigger's `amountPaise` |
 | `paymentStatus` | String(16) | Yes | `SUCCESS` |
 | `approvalRefNum` | String(35) | Yes | The BOU's approval reference from E3; printed on the invoice |
 | `paidAt` | String (ISO 8601, UTC) | Yes | Timestamp when BBPS accepted the BOU's E3 |
+| `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
+| `fuel.nozzleId` | String(32) | Yes | Fuel nozzle used |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this webhook delivery attempt |
 
-### Response
+### Response Schema
 
 *Success path (`CONFIRMED`):*
 
@@ -744,9 +756,9 @@ Tells the biller the sale is paid. It is sent only after BBPS has accepted the B
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `status` | String(16) | Yes | `CONFIRMED` or `ERROR` |
 | `creditId` | String(64) | Yes | Echoed |
@@ -771,7 +783,7 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 | E2 not delivered, or E3 late or malformed | `TIMEOUT` | `PAYMENT_TIMEOUT` |
 | No payment within 180 s of `ACCEPTED` | `TIMEOUT` | `PAYMENT_TIMEOUT` |
 
-### Request
+### Request Schema
 
 ```json
 {
@@ -788,9 +800,9 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | The trigger's `head.refId` |
 | `head.msgId` | String(35) | Yes | Fixed-length 35-char message ID; unique per send |
@@ -801,7 +813,7 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 | `status` | String(16) | Yes | `DECLINED` or `TIMEOUT` (cause table above) |
 | `reason` | String(32) | Yes | `PAYMENT_DECLINED` or `PAYMENT_TIMEOUT` (cause table above) |
 
-### Response
+### Response Schema
 
 ```json
 {
@@ -815,9 +827,9 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `head.refId` | String(35) | Yes | Echoed `head.refId` from the request |
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Acknowledgement timestamp with Indian offset |
@@ -835,7 +847,7 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 
 Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fuel AutoPay, so the attendant collects payment the normal way (cash, card, UPI QR). It follows `API-BBPS-BOU-01` and is never sent together with a payment credit for the same sale. If the vehicle has already left (the biller released it before the result), the sale stays unpaid (see Open Items). The biller's follow-up isn't reported back.
 
-### Request
+### Request Schema
 
 ```json
 {
@@ -844,32 +856,34 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
   "precheckRefId": "FAPC20261126000777",
   "stationCode": "IOCL-KA-001",
   "laneNumber": 1,
-  "dispenserId": "DISP-01",
   "amountPaise": 149650,
   "declineReason": "PAYMENT_DECLINED",
   "fallbackInstruction": "COLLECT_MANUAL_PAYMENT",
   "declinedAt": "2026-11-26T07:23:05.000Z",
+  "fuel": {
+    "dispenserId": "DISP-01"
+  },
   "timestamp": "2026-11-26T07:23:05.100Z"
 }
 ```
 
-#### Request Schema
+#### Request Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `notificationId` | String(64) | Yes | BOU's notice ID; the same on every retry |
 | `triggerId` | String(64) | Yes | Biller's sale ID from the trigger |
 | `precheckRefId` | String(64) | Yes | The token issued at precheck |
-| `stationCode` | String(32) | Yes | OMC station (outlet) code |
+| `stationCode` | String(32) | Yes | Station (outlet) code |
 | `laneNumber` | Integer | Yes | Lane number from the precheck |
-| `dispenserId` | String(32) | Yes | Dispenser identifier |
 | `amountPaise` | Integer | Yes | Unpaid amount in paise: the trigger's `amountPaise` |
 | `declineReason` | String(32) | Yes | `PAYMENT_DECLINED` or `PAYMENT_TIMEOUT` (causes in `API-BBPS-BOU-01`) |
 | `fallbackInstruction` | String(32) | Yes | `COLLECT_MANUAL_PAYMENT` |
 | `declinedAt` | String (ISO 8601, UTC) | Yes | Timestamp when BBPS declared the payment failed |
+| `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this webhook delivery attempt |
 
-### Response
+### Response Schema
 
 *Success path (`ACKNOWLEDGED`):*
 
@@ -894,9 +908,9 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 }
 ```
 
-#### Response Schema
+#### Response Data Elements
 
-| Field | Type | Req | Description |
+| Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `status` | String(16) | Yes | `ACKNOWLEDGED` or `ERROR` |
 | `notificationId` | String(64) | Yes | Echoed |
@@ -1016,7 +1030,7 @@ Unanswered or failed decline webhooks are retried.
 | `TRG02` | Biller, station, dispenser or lane differs from the precheck | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
 | `TRG03` | `amountPaise` above `availableLimitPaise`. A preset fill can't exceed the limit, so this signals a dispenser fault | `REJECTED` | `AMOUNT_ABOVE_LIMIT` | `CLOSED` (`REJECTED`) |
 | `TRG04` | Token already used by another sale (a different `triggerId`): locked, in progress or paid | `ERROR` | `ERR_BLR_011` | Unchanged |
-| `TRG05` | `fuelType` differs from the token's | `REJECTED` | `PRODUCT_MISMATCH` | `CLOSED` (`REJECTED`) |
+| `TRG05` | `fuel.fuelType` differs from the token's | `REJECTED` | `PRODUCT_MISMATCH` | `CLOSED` (`REJECTED`) |
 | `TRG06` | Trigger arrived after `expiresAt` | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
 | `TRG07` | Token already closed | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
 | BOU check failed | Lane, fuel, amount or meter check (`API-BLR-BOU-02`) | `REJECTED` | `WRONG_DISPENSER`, `PRODUCT_MISMATCH`, `AMOUNT_MISMATCH` or `METER_MISMATCH` | `CLOSED` (`REJECTED`) |
