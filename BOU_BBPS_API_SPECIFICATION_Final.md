@@ -1,6 +1,6 @@
 # Fuel AutoPay API Specification: Biller Forecourt ↔ BOU ↔ BBPS
 
-Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations using vehicle identification (FASTag RFID, with an ANPR camera that may optionally capture the vehicle registration number) linked to a customer's payment mandate. Core session, device, and payment fields are kept vertical-agnostic, while all fuel-exclusive data elements are grouped under a `fuel` object (`fuel.*`) so the same specification can be extended to other verticals (such as EV charging or contactless metro ticketing). Four participants interact across three stages (**Stage 1 - Precheck and Presetting**, **Stage 2 - Fuel Dispensing**, and **Stage 3 - Payment**):
+Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations using vehicle identification (FASTag RFID, with an ANPR camera that may optionally capture the vehicle registration number) linked to a customer's payment mandate. Four participants interact across three stages (**Stage 1 - Precheck and Presetting**, **Stage 2 - Fuel Dispensing**, and **Stage 3 - Payment**):
 
 * **Biller Forecourt**: The fuel retailer's edge gateway and pump controller at the station.
 * **BOU (Biller Operating Unit)**: The TSP gateway bridging the Biller Forecourt and BBPS.
