@@ -56,7 +56,7 @@ sequenceDiagram
             opt Token ACCEPTED (only if step 7 ACCEPTED, skipped on TRG01-TRG07)
                 BBPS->>COU: Request payment for locked token
             end
-        else Path B (Alternate Path) - BOU rejects (lane, fuelType, amount or meter mismatch)
+        else Path B (Failure Path) - BOU rejects (lane, fuelType, amount or meter mismatch)
             BOU-->>BLR: REJECTED
         end
     end
@@ -73,7 +73,7 @@ sequenceDiagram
             BBPS->>COU: E4: BillPaymentResponse Forward (payment final)
             BOU->>BLR: API-BOU-BLR-01: Payment Notification (sale is paid)
             BLR-->>BOU: [ACK] CONFIRMED (invoiceNumber)
-        else Path B (Alternate Path) - Payment declined, failed or timed out
+        else Path B (Failure Path) - Payment declined, failed or timed out
             COU-->>BBPS: Payment declined / timeout
             BBPS->>BOU: API-BBPS-BOU-01: Decline (DECLINED / TIMEOUT), token DECLINED
             BOU-->>BBPS: [ACK] ACK (0000)
