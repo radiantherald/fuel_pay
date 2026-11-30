@@ -192,7 +192,17 @@ Sent when a vehicle's tag is read for a specific pump (at the pump, or when the 
 
 The BOU verifies the device signature itself (it isn't forwarded) and passes the pump's `stationCode`, `laneNumber`, `fastagId` and `fuel.dispenserId` unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimitPaise`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
 
-* **`availableLimitPaise`**: for `fuel.fillType = AMOUNT`, the lowest of the customer's configured fill amount, the hard cap and the amount available under the configured customer payment model (see Open Items); the pump is preset to it. For `fuel.fillType = FULL_TANK`, the lowest of the hard cap and the amount available; the pump stops there if the tank isn't full first.
+**Fill setting**: the customer sets it beforehand through the COU, and BBPS holds it in the registry. BBPS picks the fill at precheck; the BOU and the biller don't choose it.
+
+| Customer's setting | `fuel.fillType` | Amount used in `availableLimitPaise` |
+| :--- | :--- | :--- |
+| Single-visit full tank, if set | `FULL_TANK` | None (hard cap and amount available only) |
+| Single-visit fixed amount, if set | `AMOUNT` | The single-visit amount |
+| Otherwise: recurring fixed amount | `AMOUNT` | The recurring amount |
+
+A single-visit setting is used for one fill, and then the recurring amount applies again. If the vehicle leaves without fuelling, the single-visit setting stays for the next visit.
+
+* **`availableLimitPaise`**: for `fuel.fillType = AMOUNT`, the lowest of the amount from the fill setting, the hard cap and the amount available under the configured customer payment model (see Open Items); the pump is preset to it. For `fuel.fillType = FULL_TANK`, the lowest of the hard cap and the amount available; the pump stops there if the tank isn't full first.
 * **Hard cap**: the most any single fill can cost: `1000000` paise (₹10,000) by default, configurable up to `1500000` paise (₹15,000).
 * **No answer within 180 s**: the BOU answers the pump `SYSTEM_TIMEOUT`.
 * Active-token rule (`FA05`): see Appendix C: Token Lifecycle. Downstream payment-availability timeout (`FA06`): 180 s.
@@ -939,6 +949,7 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 | Payment model (D1) | Customer payment model: what the precheck checks, how the COU collects the payment, `paymentMode`, `paymentFlowIdentification` and `payerAccountType` in E2, and who carries the loss when a payment fails after the vehicle has left |
 | Reader placement and vehicle confirmation at the nozzle | How billers confirm the vehicle at the nozzle with their readers needs more thought |
 | FASTag changes hands or is copied | A car sold with its tag, or a copied tag, is charged to the registered customer. A registration-side control is needed (for example a tag status check with NETC) |
+| Single-visit setting after a failed transaction | If fuel was dispensed but the transaction failed, is the single-visit setting cleared or kept for the next visit? |
 | New transaction after expiry | If a token expires, how is a new transaction started: is the FASTag scanned again, or is the `fastagId` already read used for a new precheck? What happens if the token expires after fuel has been dispensed? |
 | Failure and rejection codes | `complianceRespCd` values for a failed E3 (the `complianceReason` texts may change with them), and the `rspCd` for a rejection reported by the BOU |
 | Endpoint paths | To be decided. E2 and E3 will follow the BBPS URL format |
