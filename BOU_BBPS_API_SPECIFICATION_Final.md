@@ -3,7 +3,7 @@
 Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations using vehicle identification (FASTag RFID, with an ANPR camera that may optionally capture the vehicle registration number) linked to a customer's payment mandate. Four participants interact across three stages (**Stage 1 - Precheck and Presetting**, **Stage 2 - Fuel Dispensing**, and **Stage 3 - Payment**):
 
 * **Biller Forecourt**: The fuel retailer's edge gateway and pump controller at the station.
-* **BOU (Biller Operating Unit)**: The TSP gateway bridging the Biller Forecourt and BBPS.
+* **BOU (Biller Operating Unit)**: Bridges the Biller Forecourt and BBPS.
 * **BBPS (Bharat Bill Payment System)**: The central switch and Fuel AutoPay token registry.
 * **COU (Customer Operating Unit)**: The customer-side payment provider that debits the customer.
 
@@ -31,7 +31,7 @@ Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations u
 sequenceDiagram
     autonumber
     participant BLR as Biller Forecourt
-    participant BOU as BOU TSP Gateway
+    participant BOU as BOU
     participant BBPS as BBPS / Central Registry
     participant COU as COU (Customer Operating Unit)
 
