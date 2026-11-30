@@ -30,7 +30,7 @@ sequenceDiagram
 
     rect rgb(235, 245, 255)
         Note over BLR,COU: Stage 1 - Precheck and Presetting
-        Note over BLR: Vehicle arrives at lane, ANPR / FASTag RFID reader captures fastagId
+        Note over BLR: Vehicle arrives at lane, FASTag RFID and/or ANPR camera captures fastagId
         BLR->>BOU: API-BLR-BOU-01: Fuel Precheck Initiation
         BOU->>BBPS: API-BOU-BBPS-01: Vehicle Fuel Precheck
         BBPS-->>BOU: eligible + precheckRefId + limit + fuelType (0000) or FA01-FA06
@@ -134,7 +134,7 @@ Defined once here; API sections list these fields without repeating their defini
 | `stationCode` | String(32) | OMC station (outlet) code |
 | `dispenserId` | String(32) | Dispenser |
 | `laneNumber` | Integer | Lane of the pump. A token is bound to its station, dispenser and lane |
-| `deviceId` | String(32) | Device registered with the BOU at device onboarding (Forecourt Rules) |
+| `deviceId` | String(32) | Device registered with the BOU at device onboarding |
 | `timestamp` | String (ISO 8601, UTC) | Time of this send, attempt or response |
 | `signature` | String(64) | Device signature (Biller → BOU requests) |
 | `fastagId` | String(24) | FASTag ID (EPC): 24 hex characters, upper case |
@@ -149,55 +149,15 @@ Defined once here; API sections list these fields without repeating their defini
 
 ---
 
-## Forecourt Rules
-
-The biller's own setup (readers, devices, displays) is up to the biller. This section states what the biller must achieve; how it shows information to the attendant and holds vehicles is its own choice.
-
-**Vehicle identity**
-* A token may be used only for the vehicle it was issued to. When the nozzle is lifted, the biller confirms that the vehicle at the pump is the one that was prechecked (for example with a reader at the pump).
-* Send a precheck only when exactly one tag is read in the lane's zone. If several tags are read, don't precheck; the sale is manual.
-* Reader placement and vehicle confirmation at the nozzle need more thought (Open Items).
-
-**Queue**
-* A precheck may be sent as soon as the vehicle joins a specific pump's queue. The token is bound to that station, dispenser and lane.
-* One sale at a time per pump and lane: the next vehicle's preset is armed only after the previous sale has ended (paid, declined or cancelled).
-* If a queued vehicle leaves or moves to another pump, cancel its token (`NOT_USED`) and precheck again at the new pump.
-
-**Unused tokens**
-* If fuelling hasn't started within the pump's start timeout (e.g. 180 s), cancel the preset and send `NOT_USED`.
-* A nozzle hung up with 0 ml sends `NOT_USED`, not a trigger.
-* Close the authorisation at the first hang-up: one fill per token.
-
-**After the trigger**
-* `ACCEPTED` means the payment has started, not that it is paid. A sale counts as paid only when the payment credit (`API-BOU-BLR-01`) arrives.
-* A decline (`API-BOU-BLR-02`) means collect payment the normal way (cash, card, UPI QR).
-* A trigger timeout or `ERROR` means the outcome is unknown, not rejected. Resend the same `triggerId`; the answer is safe to repeat.
-* If neither the payment credit nor the decline arrives within 180 s of `ACCEPTED`, the biller may collect manually, but **cancels first** (`PAID_MANUALLY`) and acts on the answer:
-  * `CANCELLED`: FuelPay won't take payment; collect manually.
-  * `IN_PROGRESS`: the payment is under way; don't collect, wait for the result.
-  * `ALREADY_PAID`: don't collect; the payment credit follows.
-* If the cancel can't get through, keep resending it until it is answered. Collecting before an answer risks a double payment; if the FuelPay payment also went through, it is refunded afterwards.
-
-**Offline pump**
-* If the pump can't reach the BOU when the nozzle is hung up, the sale is manual. When the pump reconnects, it sends the cancel (`PAID_MANUALLY`), never the held trigger.
-* A trigger may be resent only before `expiresAt`. After that it is dropped and the cancel is sent instead.
-
-**Devices and IDs**
-* At device onboarding with the BOU, each device is registered to one station, dispenser and lane, with the dispenser's totalizer step and rollover value (used by the meter check in `API-BLR-BOU-02`). The BOU rejects requests from a device for any other station, dispenser or lane (`ERR_BLR_005`).
-* `requestId`, `triggerId` and `cancelId` are unique within the station.
-* Devices keep time with NTP.
-
----
-
 # Stage 1 - Precheck and Presetting
 
-Vehicle arrives at the forecourt lane; the ANPR camera and/or FASTag RFID reader captures the vehicle's `fastagId` (when exactly one tag is read in the lane's zone, per Forecourt Rules).
+Vehicle arrives at the forecourt lane; the FASTag RFID and/or ANPR camera captures the vehicle's `fastagId` (when exactly one tag is read in the lane's zone).
 
 ## API-BLR-BOU-01: Fuel Precheck Initiation
 
 `POST /bou/api/v1/fuel/precheck` · Biller → BOU · synchronous, signed
 
-Sent when a vehicle's tag is read for a specific pump (at the pump, or when the vehicle joins that pump's queue; Forecourt Rules), before the nozzle is authorised. The BOU verifies the device, asks BBPS (`API-BOU-BBPS-01`) and answers with the token and how to set the pump.
+Sent when a vehicle's tag is read for a specific pump (at the pump, or when the vehicle joins that pump's queue), before the nozzle is authorised. The BOU verifies the device, asks BBPS (`API-BOU-BBPS-01`) and answers with the token and how to set the pump.
 
 **Request**
 
@@ -252,7 +212,7 @@ Sent when a vehicle's tag is read for a specific pump (at the pump, or when the 
 | `fillType` | String(16) | Cond | If eligible. `AMOUNT`: preset the pump to `availableLimitPaise`. `FULL_TANK`: fill until the tank is full, stopping at `availableLimitPaise` if it is reached first |
 | `availableLimitPaise` | Integer | Cond | If eligible. The most the pump may dispense: the preset for `AMOUNT`, the ceiling for `FULL_TANK` (rule in `API-BOU-BBPS-01`) |
 | `fuelType` | String(8) | Cond | If eligible. The registered family; the pump opens only this family's nozzles, and the grade (e.g. XP95) is chosen at the pump |
-| `validitySeconds` | Integer | Cond | If eligible. Token life; the trigger must arrive within it. The pump's start timeout is separate (Forecourt Rules) |
+| `validitySeconds` | Integer | Cond | If eligible. Token life; the trigger must arrive within it. The pump's start timeout is separate |
 | `expiresAt` | String (ISO 8601, UTC) | Cond | If eligible. The same deadline as an absolute time, set by BBPS |
 | `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (Error Catalogue) |
 | `errorCode`, `errorMessage` | Shared | Cond | If `ERROR`: `ERR_BLR_001`, `ERR_BLR_002`, `ERR_BLR_004`–`ERR_BLR_008` |
@@ -268,7 +228,7 @@ The BOU verifies the device signature itself (it isn't forwarded) and passes the
 
 * **`availableLimitPaise`**: for `AMOUNT`, the lowest of the fill amount (every-visit or next-visit), the hard cap and the amount available under [PAYMENT MODEL]; the pump is preset to it. For `FULL_TANK`, the lowest of the hard cap and the amount available; the pump stops there if the tank isn't full first.
 * **Hard cap**: the most any single fill can cost: `1000000` paise (₹10,000) by default, configurable up to `1500000` paise (₹15,000).
-* **No answer within 180 s**: the BOU answers the pump `SYSTEM_TIMEOUT`, keeps resending in the background with the same `head.refId`, and cancels any token that turns out to exist.
+* **No answer within 180 s**: the BOU answers the pump `SYSTEM_TIMEOUT`, and keeps resending in the background with the same `head.refId`.
 * Active-token rule (`FA05`): Token Lifecycle. COU step at precheck (`FA06`): 180 s timeout.
 
 **Request**
@@ -345,7 +305,7 @@ Fields: `head`, `billerId`, `stationCode`, `dispenserId`, `laneNumber`, `fastagI
 
 `POST /bou/api/v1/fuel/trigger` · Biller → BOU · synchronous, signed
 
-Sent at nozzle hang-up for every fill that dispensed fuel; a 0 ml hang-up sends the cancel instead (Forecourt Rules). A preset is only a ceiling: the customer pays for what was dispensed.
+Sent at nozzle hang-up for every fill that dispensed fuel (0 ml hang-ups do not trigger a payment). A preset is only a ceiling: the customer pays for what was dispensed.
 
 | Fill | `fillType` | Pump preset | `amountPaise` |
 | :--- | :--- | :--- | :--- |
@@ -420,7 +380,7 @@ The BOU runs these checks, then forwards the values to BBPS unchanged (`API-BOU-
 
 | Field | Type | Req | Description |
 | :--- | :--- | :--- | :--- |
-| `statusCode` | String(16) | Yes | `ACCEPTED` (payment started, not yet paid), `REJECTED` (token closed; collect payment the normal way while the vehicle is still at the pump) or `ERROR` (outcome unknown; resend). Forecourt Rules |
+| `statusCode` | String(16) | Yes | `ACCEPTED` (payment started, not yet paid), `REJECTED` (token closed; collect payment the normal way while the vehicle is still at the pump) or `ERROR` (outcome unknown; resend) |
 | `triggerId` | String(64) | Yes | Echoed, so the gateway can clear its outbox |
 | `triggerRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: the `head.refId` the BOU sent to BBPS |
 | `precheckRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: echoed |
@@ -837,7 +797,7 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 | Item | What is open |
 | :--- | :--- |
 | Payment model (D1) | `[PAYMENT MODEL]`: what the precheck checks, how the COU collects the payment, `paymentMode` in E2, and who carries the loss when a payment fails after the vehicle has left |
-| Reader placement and vehicle confirmation at the nozzle | The Forecourt Rules state the outcome; how billers meet it with their readers needs more thought |
+| Reader placement and vehicle confirmation at the nozzle | How billers confirm the vehicle at the nozzle with their readers needs more thought |
 | FASTag changes hands or is copied | A car sold with its tag, or a copied tag, is charged to the registered customer. A registration-side control is needed (for example a tag status check with NETC) |
 
 ---
@@ -916,7 +876,7 @@ BBPS holds one token per sale attempt. Every change of state is a single conditi
 | `IN_PROGRESS` | The COU's payment arrived (E1) and was forwarded to the BOU (E2) |
 | `CONSUMED` | The BOU's `SUCCESS` (E3) was accepted; the payment is final |
 | `DECLINED` | The payment failed; `API-BBPS-BOU-01` is sent |
-| `CLOSED` | Closed without payment through FuelPay, with a `closeReason`: `REJECTED`, `NOT_USED` or `PAID_MANUALLY` |
+| `CLOSED` | Closed without payment through FuelPay (`REJECTED`) |
 | `EXPIRED` | No trigger before `expiresAt` |
 
 | From | To | When |
@@ -924,10 +884,8 @@ BBPS holds one token per sale attempt. Every change of state is a single conditi
 | — | `ISSUED` | Precheck eligible |
 | `ISSUED` | `TRIGGERED` | Trigger accepted |
 | `ISSUED` | `CLOSED` (`REJECTED`) | BBPS rejects the trigger (`TRG02`, `TRG03`, `TRG05`), or the BOU rejects it and reports it |
-| `ISSUED` | `CLOSED` (`NOT_USED` or `PAID_MANUALLY`) | Cancel before any trigger |
 | `ISSUED` | `EXPIRED` | No trigger before `expiresAt` |
 | `TRIGGERED` | `IN_PROGRESS` | The COU's payment (E1) arrives |
-| `TRIGGERED` | `CLOSED` (`PAID_MANUALLY`) | Cancel after the trigger, before the payment arrives |
 | `TRIGGERED` | `DECLINED` | The COU declines, or no payment within 180 s of `ACCEPTED` |
 | `IN_PROGRESS` | `CONSUMED` | E3 `SUCCESS` accepted |
 | `IN_PROGRESS` | `DECLINED` | E2 can't be delivered, or E3 is late, malformed or `FAILURE` (BBPS declines the payment to the COU) |
@@ -947,5 +905,4 @@ How the BOU's `sessionStatus` maps to the token:
 | `CONSUMED` | `PAYMENT_SUCCESS` |
 | `DECLINED` | `DECLINED` |
 | `CLOSED` (`REJECTED`) | `REJECTED` |
-| `CLOSED` (`NOT_USED`, `PAID_MANUALLY`) | `CANCELLED` |
 | `EXPIRED` | `EXPIRED` |
