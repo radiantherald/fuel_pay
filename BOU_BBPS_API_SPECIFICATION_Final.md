@@ -16,7 +16,6 @@ Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations u
 | Stage 2 - Fuel Dispensing | `API-BLR-BOU-02` | Fuelling Completion & Payment Trigger |
 | Stage 2 - Fuel Dispensing | `API-BOU-BBPS-02` | Fuel Payment Trigger Request |
 | Stage 3 - Payment | `API-BBPS-BOU-02` (E2) | Inbound BillPaymentRequest Forward |
-| Stage 3 - Payment | `API-BOU-BBPS-03` (E3) | BillPaymentResponse |
 | Stage 3 - Payment | `API-BOU-BLR-01` | Payment Notification & Forecourt Release |
 | Stage 3 - Payment | `API-BBPS-BOU-01` | Trigger Response & Decline Forward |
 | Stage 3 - Payment | `API-BOU-BLR-02` | Trigger Decline & Manual Fallback Notification |
@@ -25,7 +24,7 @@ Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations u
 
 ## End-to-End API Flow (Grouped by Stage)
 
-> Note: Synchronous APIs (Stages 1–2) return the business result directly in the HTTP response. Asynchronous messages and webhooks (Stage 3) return a purple `[ACK]` receipt acknowledgement; for `E1`/`E2`, the actual business verdict follows separately in `E3`/`E4`.
+> Note: Stages 1–2 and `E1`/`E2` in Stage 3 are synchronous (`E2`'s confirmation marks the token `CONSUMED` and `E1`'s confirmation finalizes payment with the COU). Confirmation/webhook `[ACK]` responses are highlighted in purple in the rendered diagram.
 
 ```mermaid
 sequenceDiagram
@@ -69,12 +68,9 @@ sequenceDiagram
         Note over BLR,COU: Stage 3 - Payment
         alt Path A (Happy Path) - Payment succeeds
             COU->>BBPS: E1: BillPaymentRequest (payment collected)
-            BBPS-->>COU: [ACK] Transport Ack (E1 received, format valid)
             BBPS->>BOU: API-BBPS-BOU-02 (E2): BillPaymentRequest Forward
-            BOU-->>BBPS: [ACK] Transport Ack (E2 received, format valid)
-            BOU->>BBPS: API-BOU-BBPS-03 (E3): BillPaymentResponse (verdict: 000 Successful, amount verified)
-            BBPS-->>BOU: [ACK] Transport Ack (E3 received), token CONSUMED
-            BBPS->>COU: E4: BillPaymentResponse Forward (final verdict + approvalRefNum)
+            BOU-->>BBPS: [ACK] Confirmed (000 Successful, amount verified, approvalRefNum), token CONSUMED
+            BBPS-->>COU: [ACK] Confirmed (payment final + approvalRefNum)
             BOU->>BLR: API-BOU-BLR-01: Payment Notification (sale is paid)
             Note over BLR: Payment received notification in POS machine
             BLR-->>BOU: [ACK] CONFIRMED (invoiceNumber)
@@ -518,11 +514,15 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 
 ## API-BBPS-BOU-02 (E2): Inbound BillPaymentRequest Forward
 
-`POST {bouEndpoint}/bbps/BillPaymentRequest/1.0/urn:referenceId:{refId}` · BBPS → BOU · BBPS message, acknowledged at once
+`POST {bouEndpoint}/bbps/BillPaymentRequest/1.0/urn:referenceId:{refId}` · BBPS → BOU · synchronous
 
 ### Purpose
 
-After the COU collects the payment under the configured customer payment model (see Open Items), it sends the BillPaymentRequest (E1). BBPS accepts it only for a `TRIGGERED` token, moves the token to `IN_PROGRESS` and forwards it here. The BOU answers E3 failure (`200`) if the amount differs from the trigger's `amountPaise`, if the token isn't a sale the BOU accepted, if the sale is already declined or closed, or if it is already paid by a different payment (another `refId`). If E2 can't be delivered or acknowledged, BBPS declines the payment (see Appendix C: Token Lifecycle and Appendix B: Error Catalogue).
+After the COU collects the payment under the configured customer payment model (see Open Items), it sends the synchronous `BillPaymentRequest` (`E1`). BBPS accepts it only for a `TRIGGERED` token, moves the token to `IN_PROGRESS`, and forwards it here (`E2`).
+
+The BOU validates E2 synchronously and returns the final business verdict directly in the E2 response:
+* **`000` (Success):** E2 passes the BOU's checks. BBPS marks the token `CONSUMED` (`supportDeemed` = `Yes`, so an accepted success cannot be reversed), updates the amount available, and confirms the payment directly to the COU in the `E1` response; the BOU then sends the payment credit (`API-BOU-BLR-01`).
+* **`200` (Failure):** Returned if the amount differs from the trigger's `amountPaise`, if the token isn't a sale the BOU accepted, if the sale is already declined or closed, or if it is already paid by a different payment (another `refId`). BBPS declines the payment to the COU in `E1` (a token that is already `CONSUMED` stays `CONSUMED`; `approvalRefNum` carries `AB123456`). If E2 can't be delivered or fails, BBPS declines the payment (see Appendix C: Token Lifecycle and Appendix B: Error Catalogue).
 
 ### Request Schema
 
@@ -571,7 +571,7 @@ After the COU collects the payment under the configured customer payment model (
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Request send timestamp with Indian offset |
 | `head.ver` | String(4) | Yes | BBPS protocol version (`1.0`) |
 | `txn.txnReferenceId` | String(20) | Yes | BBPS transaction reference, fixed length 20: originating OU ID (4), Julian date (4), random characters (12) |
-| `txn.msgId` | String(35) | Yes | Fixed-length 35-char message ID created by the COU; the same in E2 and E3 and on every resend |
+| `txn.msgId` | String(35) | Yes | Fixed-length 35-char message ID created by the COU; the same on every resend |
 | `txn.type` | String(50) | Yes | `FORWARD TYPE REQUEST` |
 | `billDetails.biller.id` | String(14) | Yes | BBPS-allocated ID of the fuel biller |
 | `billDetails.customerParams` | Array | Yes | `FASTAG_ID` and `PRECHECK_REF_ID` |
@@ -587,7 +587,7 @@ After the COU collects the payment under the configured customer payment model (
 
 ### Response Schema
 
-BBPS acknowledgement (see Appendix A: Common Conventions).
+*Success path (`000` Successful):*
 
 ```json
 {
@@ -595,57 +595,11 @@ BBPS acknowledgement (see Appendix A: Common Conventions).
   "refId": "D6HB1ZTC9MWQ4XLR8PKE2GNY7VA63301253",
   "msgId": "V8NC3QYT6ZKM1BXR5WDH9LPA4GE63301253",
   "rspCd": "Successful",
-  "ts": "2026-11-26T12:53:01+05:30"
-}
-```
-
-#### Response Data Elements
-
-| Field | Type | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `api` | String(50) | Yes | Message being acknowledged: `PAYMENT_REQUEST` |
-| `refId` | String(35) | Yes | Echoed `head.refId` from the request |
-| `msgId` | String(35) | Yes | Echoed `txn.msgId` from the request |
-| `ts` | String (ISO 8601, +05:30) | Yes | Acknowledgement timestamp with Indian offset |
-| `rspCd` | String(50) | Yes | BBPS acknowledgement code: `Successful`, `VALIDATION_ERR` or `DUPLICATE_REQ` |
-| `errorMessages` | Array | Cond | Included on `VALIDATION_ERR`: list of `{ errorCd, errorDtl }` |
-
----
-
-## API-BOU-BBPS-03 (E3): BillPaymentResponse
-
-`POST /bbps/BillPaymentResponse/1.0/urn:referenceId:{refId}` · BOU → BBPS · BBPS message, acknowledged at once
-
-### Purpose
-
-The BOU's answer to E2. It is sent before the payment credit (`API-BOU-BLR-01`) and within BBPS's response timeout for the biller.
-
-| `reason.responseCode` | When | Effect |
-| :--- | :--- | :--- |
-| `000` (success) | E2 passes the BOU's checks | BBPS marks the token `CONSUMED`, updates the amount available and forwards the response to the COU (E4). The payment is final (`supportDeemed` = `Yes`, so an accepted success cannot be reversed); the BOU then sends the payment credit |
-| `200` (failure) | E2 fails the BOU's checks; never because the forecourt refuses | BBPS declines the payment (Appendix C: Token Lifecycle); a token that is already `CONSUMED` stays `CONSUMED`. `approvalRefNum` carries BBPS's default `AB123456` |
-
-A late (`BOU003`) or malformed (`BOU002`) E3 also ends in a decline, and the BOU sends no payment credit.
-
-### Request Schema
-
-```json
-{
-  "head": {
-    "refId": "D6HB1ZTC9MWQ4XLR8PKE2GNY7VA63301253",
-    "origInst": "OU12",
-    "ts": "2026-11-26T12:53:01+05:30",
-    "ver": "1.0"
-  },
+  "ts": "2026-11-26T12:53:01+05:30",
   "reason": {
     "approvalRefNum": "AP2611261253001",
     "responseCode": "000",
     "responseReason": "Successful"
-  },
-  "txn": {
-    "txnReferenceId": "PP0163308812AB34CD56",
-    "msgId": "V8NC3QYT6ZKM1BXR5WDH9LPA4GE63301253",
-    "type": "FORWARD TYPE RESPONSE"
   },
   "billerResponse": {
     "amount": 149650
@@ -653,35 +607,24 @@ A late (`BOU003`) or malformed (`BOU002`) E3 also ends in a decline, and the BOU
 }
 ```
 
-#### Request Data Elements
-
-| Field | Type | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `head.refId` | String(35) | Yes | E2's `head.refId`, unchanged |
-| `head.origInst` | String(4) | Yes | BBPS-allocated code of the institution sending the message (the BOU) |
-| `head.ts` | String (ISO 8601, +05:30) | Yes | Request send timestamp with Indian offset |
-| `head.ver` | String(4) | Yes | BBPS protocol version (`1.0`) |
-| `reason.approvalRefNum` | String(100) | Yes | BOU's approval reference, 4 to 100 characters; sent to the biller in the payment credit (`AB123456` on failure) |
-| `reason.responseCode` | String(3) | Yes | `000` (success) or `200` (failure) |
-| `reason.responseReason` | String(50) | Yes | `Successful` or `Failure` |
-| `reason.complianceRespCd` | String(6) | Cond | On failure. Values to be decided (see Open Items) |
-| `reason.complianceReason` | String(100) | Cond | On failure: `Amount differs from the trigger`, `Not an accepted sale`, `Sale declined or closed` or `Sale already paid` |
-| `txn.txnReferenceId` | String(20) | Yes | BBPS transaction reference from E2 |
-| `txn.msgId` | String(35) | Yes | Fixed-length 35-char message ID created by the COU; the same in E2 and E3 and on every resend |
-| `txn.type` | String(50) | Yes | `FORWARD TYPE RESPONSE`, for success and failure |
-| `billerResponse.amount` | Integer | Yes | Amount in paise; equals the E2 amount. Sent on success and failure |
-
-### Response Schema
-
-BBPS acknowledgement (see Appendix A: Common Conventions).
+*Failure path (`200` Failure):*
 
 ```json
 {
-  "api": "PAYMENT_RESPONSE",
+  "api": "PAYMENT_REQUEST",
   "refId": "D6HB1ZTC9MWQ4XLR8PKE2GNY7VA63301253",
   "msgId": "V8NC3QYT6ZKM1BXR5WDH9LPA4GE63301253",
   "rspCd": "Successful",
-  "ts": "2026-11-26T12:53:01+05:30"
+  "ts": "2026-11-26T12:53:01+05:30",
+  "reason": {
+    "approvalRefNum": "AB123456",
+    "responseCode": "200",
+    "responseReason": "Failure",
+    "complianceReason": "Amount differs from the trigger"
+  },
+  "billerResponse": {
+    "amount": 149650
+  }
 }
 ```
 
@@ -689,11 +632,17 @@ BBPS acknowledgement (see Appendix A: Common Conventions).
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `api` | String(50) | Yes | Message being acknowledged: `PAYMENT_RESPONSE` |
+| `api` | String(50) | Yes | Message being confirmed: `PAYMENT_REQUEST` |
 | `refId` | String(35) | Yes | Echoed `head.refId` from the request |
 | `msgId` | String(35) | Yes | Echoed `txn.msgId` from the request |
-| `ts` | String (ISO 8601, +05:30) | Yes | Acknowledgement timestamp with Indian offset |
-| `rspCd` | String(50) | Yes | BBPS acknowledgement code: `Successful`, `VALIDATION_ERR` or `DUPLICATE_REQ` |
+| `ts` | String (ISO 8601, +05:30) | Yes | Response timestamp with Indian offset |
+| `rspCd` | String(50) | Yes | Transport/schema code: `Successful`, `VALIDATION_ERR` or `DUPLICATE_REQ` |
+| `reason.approvalRefNum` | String(100) | Cond | On `Successful`: BOU's approval reference (4 to 100 chars), sent to the biller in `API-BOU-BLR-01` and to the COU in `E1` (`AB123456` on failure) |
+| `reason.responseCode` | String(3) | Cond | On `Successful`: `000` (success) or `200` (failure) |
+| `reason.responseReason` | String(50) | Cond | On `Successful`: `Successful` or `Failure` |
+| `reason.complianceRespCd` | String(6) | Cond | On `200` failure. Values to be decided (see Open Items) |
+| `reason.complianceReason` | String(100) | Cond | On `200` failure: `Amount differs from the trigger`, `Not an accepted sale`, `Sale declined or closed` or `Sale already paid` |
+| `billerResponse.amount` | Integer | Cond | Amount in paise; equals the E2 amount |
 | `errorMessages` | Array | Cond | Included on `VALIDATION_ERR`: list of `{ errorCd, errorDtl }` |
 
 ---
@@ -704,7 +653,7 @@ BBPS acknowledgement (see Appendix A: Common Conventions).
 
 ### Purpose
 
-Tells the biller the sale is paid. It is sent only after BBPS has accepted the BOU's E3 success (`000`), so the payment is final even if BBPS can't reach the COU. The biller marks the sale paid, issues the GST invoice and, if it holds vehicles until payment, releases the lane. It confirms the payment, not the settlement: the dealer is paid later through the BOU, in the BBPS settlement cycle. If it reaches the gateway before the trigger's answer, it counts as that answer (`ACCEPTED`).
+Tells the biller the sale is paid. It is sent only after BBPS has received the BOU's E2 success (`000`) and marked the token `CONSUMED`, so the payment is final even if BBPS can't reach the COU. The biller marks the sale paid, issues the GST invoice and, if it holds vehicles until payment, releases the lane. It confirms the payment, not the settlement: the dealer is paid later through the BOU, in the BBPS settlement cycle. If it reaches the gateway before the trigger's answer, it counts as that answer (`ACCEPTED`).
 
 ### Request Schema
 
@@ -738,8 +687,8 @@ Tells the biller the sale is paid. It is sent only after BBPS has accepted the B
 | `bbpsTxnRefId` | String(64) | Yes | BBPS `txnReferenceId`; used for complaints and settlement |
 | `amountPaise` | Integer | Yes | Amount paid in paise; equals the trigger's `amountPaise` |
 | `paymentStatus` | String(16) | Yes | `SUCCESS` |
-| `approvalRefNum` | String(100) | Yes | The BOU's approval reference from E3; printed on the invoice |
-| `paidAt` | String (ISO 8601, UTC) | Yes | Timestamp when BBPS accepted the BOU's E3 |
+| `approvalRefNum` | String(100) | Yes | The BOU's approval reference from the E2 response; printed on the invoice |
+| `paidAt` | String (ISO 8601, UTC) | Yes | Timestamp when BBPS received the BOU's E2 confirmation |
 | `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
 | `fuel.nozzleId` | String(32) | Yes | Fuel nozzle used |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this webhook delivery attempt |
@@ -792,8 +741,8 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 
 | Cause | `status` | `reason` |
 | :--- | :--- | :--- |
-| The COU declined the payment, or the BOU answered E3 failure (`200`) | `DECLINED` | `PAYMENT_DECLINED` |
-| E2 not delivered, or E3 late or malformed | `TIMEOUT` | `PAYMENT_TIMEOUT` |
+| The COU declined the payment, or the BOU answered E2 failure (`200`) | `DECLINED` | `PAYMENT_DECLINED` |
+| E2 not delivered, timed out, or malformed | `TIMEOUT` | `PAYMENT_TIMEOUT` |
 | No payment within 180 s of `ACCEPTED` | `TIMEOUT` | `PAYMENT_TIMEOUT` |
 
 ### Request Schema
@@ -941,8 +890,8 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 | Payment model (D1) | Customer payment model: what the precheck checks, how the COU collects the payment, `paymentMode`, `paymentFlowIdentification` and `payerAccountType` in E2, and who carries the loss when a payment fails after the vehicle has left |
 | Reader placement and vehicle confirmation at the nozzle | How billers confirm the vehicle at the nozzle with their readers needs more thought |
 | FASTag changes hands or is copied | A car sold with its tag, or a copied tag, is charged to the registered customer. A registration-side control is needed (for example a tag status check with NETC) |
-| Failure codes (`complianceRespCd`) | `reason.complianceRespCd` values for a failed E3 (`200`) are to be finalized with BBPS (the `complianceReason` texts may adjust with them) |
-| `billerResponse` in a failed E3 | Confirm with BBPS whether `billerResponse` is required on a failed E3 (`200`) |
+| Failure codes (`complianceRespCd`) | `reason.complianceRespCd` values for a failed E2 response (`200`) are to be finalized with BBPS (the `complianceReason` texts may adjust with them) |
+| `billerResponse` in a failed E2 response | Confirm with BBPS whether `billerResponse` is required on a failed E2 response (`200`) |
 
 ---
 
@@ -955,7 +904,7 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 | Term | Meaning |
 | :--- | :--- |
 | ANPR | Automatic Number Plate Recognition camera used to optionally capture the vehicle registration number |
-| E1–E4 | Legs of a standard BBPS bill payment: E1 COU → BBPS, E2 BBPS → BOU, E3 BOU → BBPS, E4 BBPS → COU |
+| E1–E2 | Legs of the synchronous BBPS bill payment: E1 COU ↔ BBPS (`BillPaymentRequest` & final confirmation), E2 BBPS ↔ BOU (`BillPaymentRequest` forward & BOU verdict) |
 | FASTag | RFID-based electronic toll/vehicle tag linked to the customer's payment account |
 | MCC | Merchant Category Code (`5541` service station, `5542` automated fuel dispenser) |
 | OMC | Oil Marketing Company (fuel retailer) |
@@ -963,17 +912,17 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 
 ### BOU ↔ BBPS messages
 
-Every request carries this `head`; every response carries `head.refId` (matching the request), `head.ts` and `head.ver`, plus the API's result fields and `rspCd` (Appendix B: Error Catalogue). E2 and E3 carry `msgId` in `txn`, and their acknowledgement has no `head`.
+Every request carries this `head`; every response carries `head.refId` (matching the request), `head.ts` and `head.ver`, plus the API's result fields and `rspCd` (Appendix B: Error Catalogue). E2 carries `msgId` in `txn`, and its response carries `api`, `refId`, `msgId`, `rspCd`, `ts`, `reason`, and `billerResponse` without a `head` wrapper.
 
 | Field | Type | Rule |
 | :--- | :--- | :--- |
-| `head.refId` | String(35) | Fixed length 35: 27 random letters and digits, Julian date (`YDDD`) and time (`HHMM`) when the transaction started, as in the BBPS API Specifications v14.1. Generated by the sender (by the COU for E2 and E3); the same on every resend |
-| `head.msgId` | String(35) | Fixed length 35, built like `head.refId`. Created by the sender of the request and the same on every resend. In E2 and E3 it is `txn.msgId`, created by the COU and the same in both |
+| `head.refId` | String(35) | Fixed length 35: 27 random letters and digits, Julian date (`YDDD`) and time (`HHMM`) when the transaction started, as in the BBPS API Specifications v14.1. Generated by the sender (by the COU for E1/E2); the same on every resend |
+| `head.msgId` | String(35) | Fixed length 35, built like `head.refId`. Created by the sender of the request and the same on every resend. In E2 it is `txn.msgId`, created by the COU |
 | `head.origInst` | String(4) | BBPS-allocated code of the institution sending the message: 2 letters and 2 digits; `BBCU` when BBPS sends it. `OU12` in the samples stands in for the BOU's code |
 | `head.ts` | String (ISO 8601) | Send time with the Indian offset (`+05:30`) |
 | `head.ver` | String(4) | Protocol version, `1.0` |
 
-E2 and E3 are standard BBPS messages, shown in JSON for readability. Only the fields Fuel AutoPay uses are shown; the full message follows the BBPS API Specifications v14.1. Their acknowledgement is BBPS's Ack, with `rspCd` (String(50)) `Successful`, `VALIDATION_ERR` (a negative acknowledgement, with error codes) or `DUPLICATE_REQ`:
+E2 is shown in JSON for readability (only the fields Fuel AutoPay uses are shown, aligned to BBPS API Specifications v14.1). Its response carries `rspCd` (String(50)) `Successful` (with `reason.responseCode` `000` or `200`), `VALIDATION_ERR` (negative validation response with error codes), or `DUPLICATE_REQ`:
 
 ```json
 {
@@ -1038,8 +987,8 @@ Unanswered or failed decline webhooks are retried.
 | Codes | Where | Meaning |
 | :--- | :--- | :--- |
 | `0000` | `API-BOU-BBPS-01`, `-02` and the `API-BBPS-BOU-01` acknowledgement | Success |
-| `Successful`, `VALIDATION_ERR`, `DUPLICATE_REQ` | E2 and E3 acknowledgements | BBPS acknowledgement codes |
-| `BOU001`, `BOU002`, `BOU003`, `BOU006`, `BOU007`, `BOU008` | E2 and E3 | BBPS compliance codes: BBPS couldn't complete the payment with the BOU (E2 not delivered or not acknowledged; E3 late or malformed). The payment is declined and `API-BBPS-BOU-01` is sent |
+| `Successful`, `VALIDATION_ERR`, `DUPLICATE_REQ` | E2 response | BBPS response status codes |
+| `BOU001`, `BOU002`, `BOU006`, `BOU007`, `BOU008` | E2 | BBPS compliance codes: BBPS couldn't complete the payment with the BOU (E2 not delivered, timed out, or malformed). The payment is declined and `API-BBPS-BOU-01` is sent |
 
 ---
 
@@ -1052,7 +1001,7 @@ BBPS holds one token per sale attempt. Every change of state is a single conditi
 | `ISSUED` | Precheck passed; the token isn't used yet |
 | `TRIGGERED` | Trigger accepted; the token is locked to this sale and the payment has been requested from the COU |
 | `IN_PROGRESS` | The COU's payment arrived (E1) and was forwarded to the BOU (E2) |
-| `CONSUMED` | The BOU's E3 success (`000`) was accepted; the payment is final |
+| `CONSUMED` | The BOU's E2 success (`000`) was accepted; the payment is final |
 | `DECLINED` | The payment failed; `API-BBPS-BOU-01` is sent |
 | `CLOSED` | Closed without payment through Fuel AutoPay (`REJECTED`) |
 | `EXPIRED` | No trigger before `expiresAt` |
@@ -1065,8 +1014,8 @@ BBPS holds one token per sale attempt. Every change of state is a single conditi
 | `ISSUED` | `EXPIRED` | No trigger before `expiresAt` |
 | `TRIGGERED` | `IN_PROGRESS` | The COU's payment (E1) arrives |
 | `TRIGGERED` | `DECLINED` | The COU declines, or no payment within 180 s of `ACCEPTED` |
-| `IN_PROGRESS` | `CONSUMED` | E3 success (`000`) accepted |
-| `IN_PROGRESS` | `DECLINED` | E2 can't be delivered, or E3 is late, malformed or failure (`200`) (BBPS declines the payment to the COU) |
+| `IN_PROGRESS` | `CONSUMED` | E2 success (`000`) accepted |
+| `IN_PROGRESS` | `DECLINED` | E2 can't be delivered, is malformed, or returns failure (`200`) (BBPS declines the payment to the COU) |
 
 Rules:
 * `CONSUMED`, `DECLINED`, `CLOSED` and `EXPIRED` are final. BBPS refuses a payment (E1) for a token that isn't `TRIGGERED`, and the COU then reverses any debit automatically.
