@@ -54,15 +54,14 @@ sequenceDiagram
         Note over BLR,COU: Stage 2 - Fuel Dispensing
         Note over BLR: Vehicle confirmed at nozzle, fuels up to preset or ceiling
         BLR->>BOU: API-BLR-BOU-02: Fuelling Completion & Trigger (fuel.*, amountPaise)
-        alt Path A (Happy Path) - BOU checks pass
-            BOU->>BBPS: API-BOU-BBPS-02: Fuel Payment Trigger
-            BBPS-->>BOU: ACCEPTED (0000) or REJECTED (TRG01-TRG07)
-            BOU-->>BLR: ACCEPTED (payment started, not yet paid) or REJECTED
-            opt Token ACCEPTED (only if step 9 ACCEPTED, skipped on TRG01-TRG07)
-                BBPS->>COU: Request payment for locked token
-            end
-        else Path B (Failure Path) - BOU rejects (lane, fuelType, amount or meter mismatch)
-            BOU-->>BLR: REJECTED
+        BOU->>BBPS: API-BOU-BBPS-02: Fuel Payment Trigger
+        alt Path A (Happy Path) - Token valid and ACCEPTED
+            BBPS-->>BOU: ACCEPTED (0000)
+            BOU-->>BLR: ACCEPTED (payment started, not yet paid)
+            BBPS->>COU: Request payment for locked token
+        else Path B (Failure Path) - Token expired or invalid
+            BBPS-->>BOU: REJECTED (e.g. TRG06 TOKEN_EXPIRED)
+            BOU-->>BLR: REJECTED (collect payment manually)
         end
     end
 
@@ -306,14 +305,7 @@ Sent at nozzle hang-up for every fill that dispensed fuel (0 ml hang-ups do not 
 | Single-visit fixed amount (e.g. ₹500) | `AMOUNT` | `50000` | Actual, up to `50000` |
 | Single-visit full tank | `FULL_TANK` | Ceiling `availableLimitPaise` (e.g. `500000`) | Actual, up to the ceiling (less when the tank fills first) |
 
-The BOU runs these checks, then forwards the values to BBPS unchanged (`API-BOU-BBPS-02`). A failed check is answered `REJECTED`, and the BOU closes the token.
-
-| Check | Rule | `rejectReason` |
-| :--- | :--- | :--- |
-| Station, dispenser and lane | `stationCode`, `fuel.dispenserId` and `laneNumber` match the precheck and the device's registration | `WRONG_DISPENSER` |
-| Fuel | `fuel.fuelType` equals the precheck's `fuel.fuelType` | `PRODUCT_MISMATCH` |
-| Amount | `amountPaise` is more than 0, and `fuel.volumeMl × fuel.unitPricePaisePerL` differs from `1000 × amountPaise` by at most `fuel.unitPricePaisePerL` (one millilitre's worth), calculated in 64-bit integers | `AMOUNT_MISMATCH` |
-| Meter | `fuel.endTotalizerMl − fuel.startTotalizerMl` (adding the totalizer's rollover value if it wrapped) equals `fuel.volumeMl` within the dispenser's totalizer step | `METER_MISMATCH` |
+The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 
 ### Request Schema
 
@@ -385,7 +377,7 @@ The BOU runs these checks, then forwards the values to BBPS unchanged (`API-BOU-
   "triggerId": "TRG-ST1-20261126-0992",
   "triggerRefId": "TRG2026112600009101A7F3C9E1B5D2084F",
   "precheckRefId": "FAPC20261126000777",
-  "rejectReason": "WRONG_DISPENSER",
+  "rejectReason": "TOKEN_EXPIRED",
   "timestamp": "2026-11-26T07:22:45.900Z"
 }
 ```
@@ -398,7 +390,7 @@ The BOU runs these checks, then forwards the values to BBPS unchanged (`API-BOU-
 | `triggerId` | String(64) | Yes | Echoed, so the gateway can clear its outbox |
 | `triggerRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: the `head.refId` the BOU sent to BBPS |
 | `precheckRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: echoed |
-| `rejectReason` | String(32) | Cond | If `REJECTED`: `TOKEN_NOT_FOUND`, `TOKEN_EXPIRED`, `TOKEN_CLOSED`, `WRONG_DISPENSER`, `AMOUNT_ABOVE_LIMIT`, `PRODUCT_MISMATCH`, `AMOUNT_MISMATCH` or `METER_MISMATCH` (Appendix B: Error Catalogue) |
+| `rejectReason` | String(32) | Cond | If `REJECTED`: `TOKEN_NOT_FOUND`, `TOKEN_EXPIRED` or `TOKEN_CLOSED` (Appendix B: Error Catalogue) |
 | `errorCode` | String(16) | Cond | If `ERROR`: `ERR_BLR_002`, `ERR_BLR_004`–`ERR_BLR_009`, `ERR_BLR_011` (Appendix B: Error Catalogue) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
@@ -1039,7 +1031,6 @@ Unanswered or failed decline webhooks are retried.
 | `TRG05` | `fuel.fuelType` differs from the token's | `REJECTED` | `PRODUCT_MISMATCH` | `CLOSED` (`REJECTED`) |
 | `TRG06` | Trigger arrived after `expiresAt` | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
 | `TRG07` | Token already closed | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
-| BOU check failed | Lane, fuel, amount or meter check (`API-BLR-BOU-02`) | `REJECTED` | `WRONG_DISPENSER`, `PRODUCT_MISMATCH`, `AMOUNT_MISMATCH` or `METER_MISMATCH` | `CLOSED` (`REJECTED`) |
 
 ### Other BOU ↔ BBPS codes
 
