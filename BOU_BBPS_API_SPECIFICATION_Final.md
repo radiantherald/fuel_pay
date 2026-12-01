@@ -59,7 +59,7 @@ sequenceDiagram
             BOU-->>BLR: ACCEPTED (payment started, not yet paid)
             BBPS->>COU: Request payment for locked token
         else Path B (Failure Path) - Token expired or invalid
-            BBPS-->>BOU: REJECTED (e.g. TRG06 TOKEN_EXPIRED)
+            BBPS-->>BOU: REJECTED (e.g. TRG02 TOKEN_EXPIRED)
             BOU-->>BLR: REJECTED (collect payment manually)
         end
     end
@@ -415,13 +415,15 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 
 ### Purpose
 
-The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`, `fuelType`, `volumeMl`, `unitPricePerL`) unchanged. BBPS checks in this order and stops at the first failure:
+The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`, `fuelType`, `volumeMl`, `unitPricePerL`) unchanged. BBPS validates the token in the order below and stops at the first failure, returning the corresponding `TRG` error code (`rspCd`):
 
-1. `TRG01`: the token exists.
-2. `TRG06`: it hasn't expired.
-3. `TRG07`: it hasn't been closed.
-4. `TRG04`: it isn't already used by another sale.
-5. `TRG02`: biller, station, dispenser and lane match the precheck.
+| Check Order | Error Code (`rspCd`) | What it stands for (check & failure meaning) |
+| :--- | :--- | :--- |
+| 1 | `TRG01` | Token exists — fails with **Token not found** |
+| 2 | `TRG02` | Token hasn't expired — fails with **Token expired** (trigger arrived after `expiresAt`) |
+| 3 | `TRG03` | Token hasn't been closed — fails with **Token already closed** |
+| 4 | `TRG04` | Token isn't already used by another sale — fails with **Duplicate/used token** (locked, in progress, or paid by a different `triggerId`) |
+| 5 | `TRG05` | Biller, station, dispenser, and lane match the precheck — fails with **Pump/biller mismatch** |
 
 When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, then requests the payment from the COU under the configured customer payment model (see Open Items). Code meanings and token effects: Appendix B: Error Catalogue.
 
@@ -509,7 +511,7 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Response timestamp with Indian offset |
 | `head.ver` | String(4) | Yes | BBPS protocol version (`1.0`) |
 | `status` | String(16) | Yes | `ACCEPTED` or `REJECTED` |
-| `rspCd` | String(5) | Yes | `0000`, or `TRG01`, `TRG02`, `TRG04`, `TRG06`, `TRG07` (Appendix B: Error Catalogue) |
+| `rspCd` | String(5) | Yes | `0000`, or `TRG01`–`TRG05` (Appendix B: Error Catalogue) |
 
 ---
 
@@ -980,10 +982,10 @@ Unanswered or failed decline webhooks are retried.
 | :--- | :--- | :--- | :--- | :--- |
 | `0000` | Token locked to this sale; payment requested from the COU | `ACCEPTED` | — | `TRIGGERED` |
 | `TRG01` | Token not found | `REJECTED` | `TOKEN_NOT_FOUND` | — |
-| `TRG02` | Biller, station, dispenser or lane differs from the precheck | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
+| `TRG02` | Trigger arrived after `expiresAt` | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
+| `TRG03` | Token already closed | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
 | `TRG04` | Token already used by another sale (a different `triggerId`): locked, in progress or paid | `ERROR` | `ERR_BLR_011` | Unchanged |
-| `TRG06` | Trigger arrived after `expiresAt` | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
-| `TRG07` | Token already closed | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
+| `TRG05` | Biller, station, dispenser or lane differs from the precheck | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
 
 ### Other BOU ↔ BBPS codes
 
@@ -1013,7 +1015,7 @@ BBPS holds one token per sale attempt. Every change of state is a single conditi
 | :--- | :--- | :--- |
 | — | `ISSUED` | Precheck eligible |
 | `ISSUED` | `TRIGGERED` | Trigger accepted |
-| `ISSUED` | `CLOSED` (`REJECTED`) | BBPS rejects the trigger (`TRG02`) |
+| `ISSUED` | `CLOSED` (`REJECTED`) | BBPS rejects the trigger (`TRG05`) |
 | `ISSUED` | `EXPIRED` | No trigger before `expiresAt` |
 | `TRIGGERED` | `IN_PROGRESS` | The COU's payment (E1) arrives |
 | `TRIGGERED` | `DECLINED` | The COU declines, or no payment within 180 s of `ACCEPTED` |
