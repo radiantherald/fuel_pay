@@ -175,7 +175,7 @@ Sent when a vehicle's tag is read for a specific pump (at the pump, or when the 
 | `fuel.fuelType` | String(8) | Cond | If eligible. The registered fuel family (`PETROL` or `DIESEL`); the pump opens only this family's nozzles, and the grade (e.g. XP95) is chosen at the pump |
 | `validitySeconds` | Integer | Cond | If eligible. Token life in seconds; the trigger must arrive within it. The pump's start timeout is separate |
 | `expiresAt` | String (ISO 8601, UTC) | Cond | If eligible. The same deadline as an absolute time, set by BBPS |
-| `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (Appendix B: Error Catalogue) |
+| `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (see `API-BOU-BBPS-01`) |
 | `errorCode` | String(16) | Cond | If `ERROR`: `ERR_BLR_001`, `ERR_BLR_002`, `ERR_BLR_004`–`ERR_BLR_008` (Appendix B: Error Catalogue) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
@@ -284,8 +284,21 @@ The BOU verifies the device signature itself (it isn't forwarded) and passes the
 | `fuel.fuelType` | String(8) | Cond | If eligible. Registered fuel family (`PETROL` or `DIESEL`) |
 | `validitySeconds` | Integer | Cond | If eligible. Token life in seconds, counted from this response (e.g. `180`) |
 | `expiresAt` | String (ISO 8601, +05:30) | Cond | If eligible. The same deadline as an absolute time |
-| `declineReason` | String(32) | Cond | If not eligible (Appendix B: Error Catalogue) |
-| `rspCd` | String(5) | Yes | `0000`, or `FA01`–`FA06` (Appendix B: Error Catalogue) |
+| `declineReason` | String(32) | Cond | If not eligible (see Precheck Decline Codes below) |
+| `rspCd` | String(5) | Yes | `0000`, or `FA01`–`FA06` (see Precheck Decline Codes below) |
+
+#### Precheck Decline Codes (`FA01`–`FA06`)
+
+| `rspCd` | `declineReason` | Meaning |
+| :--- | :--- | :--- |
+| `FA01` | `NOT_REGISTERED` | Vehicle not registered |
+| `FA02` | `REGISTRATION_PAUSED` | Registration paused or suspended |
+| `FA03` | `LIMIT_EXHAUSTED` | Less than `10000` paise (the ₹100 minimum fill) available |
+| `FA04` | `BILLER_NOT_ELIGIBLE` | Biller not eligible (MCC mismatch) |
+| `FA05` | `ACTIVE_TOKEN` | The vehicle has an active token at another pump |
+| `FA06` | `PAYMENT_UNAVAILABLE` | The customer's COU didn't answer within 180 s |
+
+`SYSTEM_TIMEOUT` is the BOU's own `declineReason` to the pump (`API-BLR-BOU-01`) when BBPS doesn't answer in time; BBPS never returns it.
 
 ---
 
@@ -1004,19 +1017,6 @@ E2 and E3 are standard BBPS messages: they follow the BBPS XML schema exactly an
 | `BAD_SIGNATURE` | The `X-BOU-Signature` check failed | Payment credit: exception queue for manual review |
 
 Unanswered or failed decline webhooks are retried.
-
-### Precheck (`FA*`)
-
-| `rspCd` | `declineReason` | Meaning |
-| :--- | :--- | :--- |
-| `FA01` | `NOT_REGISTERED` | Vehicle not registered |
-| `FA02` | `REGISTRATION_PAUSED` | Registration paused or suspended |
-| `FA03` | `LIMIT_EXHAUSTED` | Less than `10000` paise (the ₹100 minimum fill) available |
-| `FA04` | `BILLER_NOT_ELIGIBLE` | Biller not eligible (MCC mismatch) |
-| `FA05` | `ACTIVE_TOKEN` | The vehicle has an active token at another pump |
-| `FA06` | `PAYMENT_UNAVAILABLE` | The customer's COU didn't answer within 180 s |
-
-`SYSTEM_TIMEOUT` is the BOU's own answer to the pump when BBPS doesn't answer in time; BBPS never returns it.
 
 ### Trigger: BBPS code → what the pump sees
 
