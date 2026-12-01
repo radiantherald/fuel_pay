@@ -184,11 +184,15 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 
 ### Purpose
 
-The BOU verifies the device signature itself (it isn't forwarded) and passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`) unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimit`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
+The BOU verifies the forecourt `deviceId` and `signature` itself (neither field is forwarded to BBPS) and passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`) unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimit`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
 
-* **`availableLimit`**: for `fuel.fillType = AMOUNT`, the lowest of the customer's configured fill amount, the hard cap and the amount available under the configured customer payment model (see Open Items); the pump is preset to it. For `fuel.fillType = FULL_TANK`, the lowest of the hard cap and the amount available; the pump stops there if the tank isn't full first.
-* **Hard cap**: the most any single fill can cost: `"10000.00"` INR (₹10,000) by default, configurable up to `"15000.00"` INR (₹15,000).
-* **No answer within 180 s**: the BOU answers the pump `SYSTEM_TIMEOUT`, and keeps resending in the background with the same `head.refId`.
+| `fuel.fillType` | How `availableLimit` is calculated | Pump behaviour |
+| :--- | :--- | :--- |
+| `AMOUNT` | Lowest of: customer's configured fill amount, the hard cap, and the amount available under the configured customer payment model (see Open Items) | Pump is preset to `availableLimit` |
+| `FULL_TANK` | Lowest of: the hard cap, and the amount available under the configured customer payment model (see Open Items) | Pump fills until the tank is full, stopping at `availableLimit` if reached first |
+
+* **Hard cap**: the maximum cost of any single fill — `"10000.00"` INR (₹10,000.00) by default, configurable up to `"15000.00"` INR (₹15,000.00).
+* **No response from BBPS within 180 s**: if BBPS fails to respond to `API-BOU-BBPS-01` within 180 s, the BOU replies `SYSTEM_TIMEOUT` to the pump (`API-BLR-BOU-01`) so the lane isn't blocked, while retrying `API-BOU-BBPS-01` in the background with the same `head.refId`.
 * Active-token rule (`FA05`): see Appendix C: Token Lifecycle. Downstream payment-availability timeout (`FA06`): 180 s.
 
 ### Request Schema
