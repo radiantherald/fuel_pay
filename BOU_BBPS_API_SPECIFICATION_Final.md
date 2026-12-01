@@ -77,6 +77,7 @@ sequenceDiagram
             BBPS-->>BOU: [ACK] Ack (Successful), token CONSUMED
             BBPS->>COU: E4: BillPaymentResponse Forward (payment final)
             BOU->>BLR: API-BOU-BLR-01: Payment Notification (sale is paid)
+            Note over BLR: Payment received notification in POS machine
             BLR-->>BOU: [ACK] CONFIRMED (invoiceNumber)
         else Path B (Failure Path) - Payment declined, failed or timed out
             COU-->>BBPS: Payment declined / timeout
