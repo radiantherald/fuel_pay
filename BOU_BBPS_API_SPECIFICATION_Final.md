@@ -193,7 +193,6 @@ The BOU verifies the forecourt `deviceId` and `signature` itself (neither field 
 
 * **Hard cap**: the maximum cost of any single fill — `"10000.00"` INR (₹10,000.00) by default, configurable up to `"15000.00"` INR (₹15,000.00).
 * **No response from BBPS within 180 s**: if BBPS fails to respond to `API-BOU-BBPS-01` within 180 s, the BOU replies `SYSTEM_TIMEOUT` to the pump (`API-BLR-BOU-01`) so the lane isn't blocked, while retrying `API-BOU-BBPS-01` in the background with the same `head.refId`.
-* Active-token rule (`FA05`): see Appendix C: Token Lifecycle. Downstream payment-availability timeout (`FA06`): 180 s.
 
 ### Request Schema
 
