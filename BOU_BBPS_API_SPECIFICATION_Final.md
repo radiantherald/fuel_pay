@@ -25,7 +25,7 @@ Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations u
 
 ## End-to-End API Flow (Grouped by Stage)
 
-> Note: Acknowledgement-only responses are labelled `[ACK]` and highlighted in purple in the rendered diagram.
+> Note: Synchronous APIs (Stages 1–2) return the business result directly in the HTTP response. Asynchronous messages and webhooks (Stage 3) return a purple `[ACK]` receipt acknowledgement; for `E1`/`E2`, the actual business verdict follows separately in `E3`/`E4`.
 
 ```mermaid
 sequenceDiagram
@@ -69,12 +69,12 @@ sequenceDiagram
         Note over BLR,COU: Stage 3 - Payment
         alt Path A (Happy Path) - Payment succeeds
             COU->>BBPS: E1: BillPaymentRequest (payment collected)
-            BBPS-->>COU: [ACK] Ack (Successful)
+            BBPS-->>COU: [ACK] Transport Ack (E1 received, format valid)
             BBPS->>BOU: API-BBPS-BOU-02 (E2): BillPaymentRequest Forward
-            BOU-->>BBPS: [ACK] Ack (Successful)
-            BOU->>BBPS: API-BOU-BBPS-03 (E3): BillPaymentResponse (SUCCESS)
-            BBPS-->>BOU: [ACK] Ack (Successful), token CONSUMED
-            BBPS->>COU: E4: BillPaymentResponse Forward (payment final)
+            BOU-->>BBPS: [ACK] Transport Ack (E2 received, format valid)
+            BOU->>BBPS: API-BOU-BBPS-03 (E3): BillPaymentResponse (verdict: SUCCESS, amount verified)
+            BBPS-->>BOU: [ACK] Transport Ack (E3 received), token CONSUMED
+            BBPS->>COU: E4: BillPaymentResponse Forward (final verdict + approvalRefNum)
             BOU->>BLR: API-BOU-BLR-01: Payment Notification (sale is paid)
             Note over BLR: Payment received notification in POS machine
             BLR-->>BOU: [ACK] CONFIRMED (invoiceNumber)
