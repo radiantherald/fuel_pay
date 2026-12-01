@@ -411,7 +411,6 @@ The BOU passes the pump's `triggerId`, `stationCode`, `laneNumber`, `amountPaise
 4. `TRG04`: it isn't already used by another sale.
 5. `TRG02`: biller, station, dispenser and lane match the precheck.
 6. `TRG05`: `fuel.fuelType` matches the token.
-7. `TRG03`: `amountPaise` is at most `availableLimitPaise`.
 
 When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, then requests the payment from the COU under the configured customer payment model (see Open Items). Code meanings and token effects: Appendix B: Error Catalogue.
 
@@ -499,7 +498,7 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Response timestamp with Indian offset |
 | `head.ver` | String(4) | Yes | BBPS protocol version (`1.0`) |
 | `status` | String(16) | Yes | `ACCEPTED` or `REJECTED` |
-| `rspCd` | String(5) | Yes | `0000`, or `TRG01`–`TRG07` (Appendix B: Error Catalogue) |
+| `rspCd` | String(5) | Yes | `0000`, or `TRG01`, `TRG02`, `TRG04`–`TRG07` (Appendix B: Error Catalogue) |
 
 ---
 
@@ -1026,7 +1025,6 @@ Unanswered or failed decline webhooks are retried.
 | `0000` | Token locked to this sale; payment requested from the COU | `ACCEPTED` | — | `TRIGGERED` |
 | `TRG01` | Token not found | `REJECTED` | `TOKEN_NOT_FOUND` | — |
 | `TRG02` | Biller, station, dispenser or lane differs from the precheck | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
-| `TRG03` | `amountPaise` above `availableLimitPaise`. A preset fill can't exceed the limit, so this signals a dispenser fault | `REJECTED` | `AMOUNT_ABOVE_LIMIT` | `CLOSED` (`REJECTED`) |
 | `TRG04` | Token already used by another sale (a different `triggerId`): locked, in progress or paid | `ERROR` | `ERR_BLR_011` | Unchanged |
 | `TRG05` | `fuel.fuelType` differs from the token's | `REJECTED` | `PRODUCT_MISMATCH` | `CLOSED` (`REJECTED`) |
 | `TRG06` | Trigger arrived after `expiresAt` | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
@@ -1060,7 +1058,7 @@ BBPS holds one token per sale attempt. Every change of state is a single conditi
 | :--- | :--- | :--- |
 | — | `ISSUED` | Precheck eligible |
 | `ISSUED` | `TRIGGERED` | Trigger accepted |
-| `ISSUED` | `CLOSED` (`REJECTED`) | BBPS rejects the trigger (`TRG02`, `TRG03`, `TRG05`), or the BOU rejects it locally |
+| `ISSUED` | `CLOSED` (`REJECTED`) | BBPS rejects the trigger (`TRG02`, `TRG05`) |
 | `ISSUED` | `EXPIRED` | No trigger before `expiresAt` |
 | `TRIGGERED` | `IN_PROGRESS` | The COU's payment (E1) arrives |
 | `TRIGGERED` | `DECLINED` | The COU declines, or no payment within 180 s of `ACCEPTED` |
