@@ -7,6 +7,8 @@ Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations u
 * **BBPS (Bharat Bill Payment System)**: The central switch and Fuel AutoPay token registry.
 * **COU (Customer Operating Unit)**: The customer-side payment provider that debits the customer.
 
+> **Scope:** This specification defines BBPS's Fuel AutoPay protocol, token lifecycle, and message logic across Biller Forecourt, BOU, BBPS, and COU. Biller ↔ BOU transport security, authentication, and internal error handling are left to each BOU and Biller integration.
+
 ## Summary of APIs
 
 | Stage | API | Name |
@@ -96,22 +98,20 @@ Vehicle arrives at the forecourt lane; the FASTag RFID reader captures the vehic
 
 ### Purpose
 
-Sent when a vehicle's tag is read at a specific pump, before the nozzle is authorised. The BOU authenticates the request, asks BBPS (`API-BOU-BBPS-01`) and answers with the token and how to set the pump.
+Sent when a vehicle's tag is read at a specific pump, before the nozzle is authorised. The BOU forwards the precheck to BBPS (`API-BOU-BBPS-01`) and answers with the token and how to set the pump.
 
 ### Request Schema
 
 ```json
 {
   "requestId": "REQ-ST1-20261126-00101",
-  "deviceId": "DEV-IOCL-KA-001-01",
   "fastagId": "34161FA82032D6980000A001",
   "fuel": {
     "stationCode": "IOCL-KA-001",
     "laneNumber": 1,
     "dispenserId": "DISP-01"
   },
-  "timestamp": "2026-11-26T07:15:30.120Z",
-  "signature": "<64 hex characters>"
+  "timestamp": "2026-11-26T07:15:30.120Z"
 }
 ```
 
@@ -120,13 +120,11 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `requestId` | String(64) | Yes | Precheck ID, unique within the station; repeated unchanged on a resend |
-| `deviceId` | String(32) | Opt | Optional; BOU-defined authentication/device identifier (e.g. Station Edge Gateway, Forecourt Controller, or lane terminal) if the BOU authenticates per device rather than at the station/OMC level (not forwarded to BBPS) |
 | `fastagId` | String(24) | Yes | FASTag ID (EPC): 24 hex characters, upper case |
 | `fuel.stationCode` | String(32) | Yes | Station (outlet) code |
 | `fuel.laneNumber` | Integer | Yes | Lane of the pump the vehicle is at; the token is bound to station, dispenser and lane |
 | `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this send or attempt |
-| `signature` | String(64) | Opt | Optional; BOU-defined request signature (e.g. 64-char hex HMAC-SHA256) used when the BOU authenticates payloads via per-device/biller signing instead of mTLS or API keys (not forwarded to BBPS) |
 
 ### Response Schema
 
@@ -184,7 +182,7 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 
 ### Purpose
 
-The BOU handles biller/forecourt authentication itself (any BOU–Biller auth fields such as `deviceId` or `signature` are not forwarded to BBPS) and passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`) unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimit`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
+The BOU passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`) to BBPS unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimit`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
 
 | `fuel.fillType` | How `availableLimit` is calculated | Pump behaviour |
 | :--- | :--- | :--- |
@@ -325,7 +323,6 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 {
   "triggerId": "TRG-ST1-20261126-0992",
   "precheckRefId": "FAPC20261126000777",
-  "deviceId": "DEV-IOCL-KA-001-01",
   "amount": "1496.50",
   "startedAt": "2026-11-26T07:18:10.000Z",
   "completedAt": "2026-11-26T07:22:45.000Z",
@@ -340,8 +337,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
     "startTotalizerMl": 104500000,
     "endTotalizerMl": 104514600
   },
-  "timestamp": "2026-11-26T07:22:45.300Z",
-  "signature": "<64 hex characters>"
+  "timestamp": "2026-11-26T07:22:45.300Z"
 }
 ```
 
@@ -351,7 +347,6 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 | :--- | :--- | :--- | :--- |
 | `triggerId` | String(64) | Yes | Biller's sale ID, unique within the station; the same on every resend |
 | `precheckRefId` | String(64) | Yes | The token issued at precheck |
-| `deviceId` | String(32) | Opt | Optional; BOU-defined authentication/device identifier (e.g. Station Edge Gateway, Forecourt Controller, or lane terminal) if the BOU authenticates per device rather than at the station/OMC level (not forwarded to BBPS) |
 | `amount` | String (Decimal, 2 d.p.) | Yes | Sale amount in INR (2 decimal places); more than `"0.00"` |
 | `startedAt` | String (ISO 8601, UTC) | Yes | Timestamp when nozzle was lifted (flow started) |
 | `completedAt` | String (ISO 8601, UTC) | Yes | Timestamp when nozzle was hung up |
@@ -365,7 +360,6 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 | `fuel.startTotalizerMl` | Long | Yes | Nozzle totalizer reading before the fill (mL) |
 | `fuel.endTotalizerMl` | Long | Yes | Nozzle totalizer reading after the fill (mL) |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this send or attempt |
-| `signature` | String(64) | Opt | Optional; BOU-defined request signature (e.g. 64-char hex HMAC-SHA256) used when the BOU authenticates payloads via per-device/biller signing instead of mTLS or API keys (not forwarded to BBPS) |
 
 ### Response Schema
 
@@ -402,7 +396,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 | `triggerId` | String(64) | Yes | Echoed, so the gateway can clear its outbox |
 | `triggerRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: the `head.refId` the BOU sent to BBPS |
 | `precheckRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: echoed |
-| `rejectReason` | String(32) | Cond | If `REJECTED`: `TOKEN_NOT_FOUND`, `TOKEN_EXPIRED` or `TOKEN_CLOSED` (Appendix B: Error Catalogue) |
+| `rejectReason` | String(32) | Cond | If `REJECTED`: `TOKEN_NOT_FOUND`, `TOKEN_EXPIRED`, `TOKEN_CLOSED` or `WRONG_DISPENSER` (Appendix B: Trigger Outcome Mapping) |
 | `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation/auth failure, BBPS timeout requiring resend, or token conflict requiring hold/reconciliation) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
@@ -425,7 +419,7 @@ The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`,
 | 4 | `TRG04` | Token isn't already used by another sale — fails with **Duplicate/used token** (locked, in progress, or paid by a different `triggerId`) |
 | 5 | `TRG05` | Biller, station, dispenser, and lane match the precheck — fails with **Pump/biller mismatch** |
 
-When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, then requests the payment from the COU under the configured customer payment model (see Open Items). Code meanings and token effects: Appendix B: Error Catalogue.
+When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, then requests the payment from the COU under the configured customer payment model (see Open Items). Code meanings and token effects: Appendix B: Trigger Outcome Mapping.
 
 ### Request Schema
 
@@ -511,7 +505,7 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Response timestamp with Indian offset |
 | `head.ver` | String(4) | Yes | BBPS protocol version (`1.0`) |
 | `status` | String(16) | Yes | `ACCEPTED` or `REJECTED` |
-| `rspCd` | String(5) | Yes | `0000`, or `TRG01`–`TRG05` (Appendix B: Error Catalogue) |
+| `rspCd` | String(5) | Yes | `0000`, or `TRG01`–`TRG05` (Appendix B: Trigger Outcome Mapping) |
 
 ---
 
@@ -527,7 +521,7 @@ After the COU collects the payment under the configured customer payment model (
 
 The BOU validates E2 synchronously and returns the final business verdict directly in the E2 response:
 * **`000` (Success):** E2 passes the BOU's checks. BBPS marks the token `CONSUMED` (`supportDeemed` = `Yes`, so an accepted success cannot be reversed), updates the amount available, and confirms the payment directly to the COU in the `E1` response; the BOU then sends the payment credit (`API-BOU-BLR-01`).
-* **`200` (Failure):** Returned if the amount differs from the trigger's `amount`, if the token isn't a sale the BOU accepted, if the sale is already declined or closed, or if it is already paid by a different payment (another `refId`). BBPS declines the payment to the COU in `E1` (a token that is already `CONSUMED` stays `CONSUMED`; `approvalRefNum` carries `AB123456`). If E2 can't be delivered or fails, BBPS declines the payment (see Appendix C: Token Lifecycle and Appendix B: Error Catalogue).
+* **`200` (Failure):** Returned if the amount differs from the trigger's `amount`, if the token isn't a sale the BOU accepted, if the sale is already declined or closed, or if it is already paid by a different payment (another `refId`). BBPS declines the payment to the COU in `E1` (a token that is already `CONSUMED` stays `CONSUMED`; `approvalRefNum` carries `AB123456`). If E2 can't be delivered or fails, BBPS declines the payment (see Appendix C: Token Lifecycle).
 
 ### Request Schema
 
@@ -654,7 +648,7 @@ The BOU validates E2 synchronously and returns the final business verdict direct
 
 ## API-BOU-BLR-01: Payment Notification & Forecourt Release
 
-`POST {billerBaseUrl}/biller/webhook/fuel/payment-credit` · BOU → Biller · HTTPS JSON webhook (signed via `X-BOU-Signature` HMAC-SHA256)
+`POST {billerBaseUrl}/biller/webhook/fuel/payment-credit` · BOU → Biller · webhook
 
 ### Purpose
 
@@ -700,8 +694,6 @@ Tells the biller the sale is paid. It is sent only after BBPS has received the B
 
 ### Response Schema
 
-*Success path (`CONFIRMED`):*
-
 ```json
 {
   "status": "CONFIRMED",
@@ -711,27 +703,13 @@ Tells the biller the sale is paid. It is sent only after BBPS has received the B
 }
 ```
 
-*Failure path (`ERROR`):*
-
-```json
-{
-  "status": "ERROR",
-  "creditId": "CRD-PP0163308812AB34CD56",
-  "errorCode": "UNKNOWN_SALE",
-  "errorMessage": "No sale for this triggerId",
-  "timestamp": "2026-11-26T07:23:02.350Z"
-}
-```
-
 #### Response Data Elements
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `status` | String(16) | Yes | `CONFIRMED` or `ERROR` |
+| `status` | String(16) | Yes | `CONFIRMED` (or `ERROR` if rejected by the biller) |
 | `creditId` | String(64) | Yes | Echoed |
 | `invoiceNumber` | String(32) | Cond | If `CONFIRMED`: the station's GST invoice number; a repeat gets the same number |
-| `errorCode` | String(32) | Cond | If `ERROR`: `UNKNOWN_SALE`, `AMOUNT_DIFFERS` or `BAD_SIGNATURE` (Appendix B: Error Catalogue) |
-| `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
 
 ---
@@ -808,7 +786,7 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 
 ## API-BOU-BLR-02: Trigger Decline & Manual Fallback Notification
 
-`POST {billerBaseUrl}/biller/webhook/fuel/trigger-decline` · BOU → Biller · HTTPS JSON webhook (signed via `X-BOU-Signature` HMAC-SHA256)
+`POST {billerBaseUrl}/biller/webhook/fuel/trigger-decline` · BOU → Biller · webhook
 
 ### Purpose
 
@@ -852,8 +830,6 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 
 ### Response Schema
 
-*Success path (`ACKNOWLEDGED`):*
-
 ```json
 {
   "status": "ACKNOWLEDGED",
@@ -863,27 +839,13 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 }
 ```
 
-*Failure path (`ERROR`):*
-
-```json
-{
-  "status": "ERROR",
-  "notificationId": "NTF-20261126-00012",
-  "errorCode": "UNKNOWN_SALE",
-  "errorMessage": "No sale for this triggerId",
-  "timestamp": "2026-11-26T07:23:05.220Z"
-}
-```
-
 #### Response Data Elements
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `status` | String(16) | Yes | `ACKNOWLEDGED` or `ERROR` |
+| `status` | String(16) | Yes | `ACKNOWLEDGED` (or `ERROR` if rejected by the biller) |
 | `notificationId` | String(64) | Yes | Echoed |
 | `laneStatus` | String(32) | Cond | If `ACKNOWLEDGED`: `MANUAL_PAYMENT_ACTIVE` (the sale is switched to manual payment) |
-| `errorCode` | String(32) | Cond | If `ERROR`: `UNKNOWN_SALE` or `BAD_SIGNATURE` (Appendix B: Error Catalogue) |
-| `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
 
 ---
@@ -917,21 +879,9 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 
 ---
 
-## Appendix B: Error Catalogue
+## Appendix B: Trigger Outcome Mapping (`TRG01`–`TRG05`)
 
-### Biller answers to BOU webhooks
-
-| Code | Meaning | BOU action |
-| :--- | :--- | :--- |
-| `UNKNOWN_SALE` | The biller has no sale for this `triggerId` | Payment credit: retry later, then the exception queue |
-| `AMOUNT_DIFFERS` | The amount doesn't match the biller's sale (payment credit only) | Exception queue for manual review; the payment is final |
-| `BAD_SIGNATURE` | The `X-BOU-Signature` check failed | Payment credit: exception queue for manual review |
-
-Unanswered or failed decline webhooks are retried.
-
-### Trigger: BBPS code → what the pump sees
-
-| BBPS `rspCd` | Meaning | `statusCode` | `rejectReason` / `errorCode` | Token afterwards |
+| BBPS `rspCd` | Meaning | `statusCode` | `rejectReason` / guidance | Token afterwards |
 | :--- | :--- | :--- | :--- | :--- |
 | `0000` | Token locked to this sale; payment requested from the COU | `ACCEPTED` | — | `TRIGGERED` |
 | `TRG01` | Token not found | `REJECTED` | `TOKEN_NOT_FOUND` | — |
@@ -939,14 +889,6 @@ Unanswered or failed decline webhooks are retried.
 | `TRG03` | Token already closed | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
 | `TRG04` | Token already used by another sale (a different `triggerId`): locked, in progress or paid | `ERROR` | Conflict — hold / reconcile, do not collect blindly | Unchanged |
 | `TRG05` | Biller, station, dispenser or lane differs from the precheck | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
-
-### Other BOU ↔ BBPS codes
-
-| Codes | Where | Meaning |
-| :--- | :--- | :--- |
-| `0000` | `API-BOU-BBPS-01`, `-02` and the `API-BBPS-BOU-01` acknowledgement | Success |
-| `Successful`, `VALIDATION_ERR`, `DUPLICATE_REQ` | E2 response | BBPS response status codes |
-| `BOU001`, `BOU002`, `BOU006`, `BOU007`, `BOU008` | E2 | BBPS compliance codes: BBPS couldn't complete the payment with the BOU (E2 not delivered, timed out, or malformed). The payment is declined and `API-BBPS-BOU-01` is sent |
 
 ---
 
