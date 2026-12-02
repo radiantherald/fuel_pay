@@ -7,8 +7,6 @@ Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations u
 * **BBPS (Bharat Bill Payment System)**: The central switch and Fuel AutoPay token registry.
 * **COU (Customer Operating Unit)**: The customer-side payment provider that debits the customer.
 
-> **Scope:** This specification defines BBPS's Fuel AutoPay protocol, token lifecycle, and message logic across Biller Forecourt, BOU, BBPS, and COU. Biller ↔ BOU transport security, authentication, and internal error handling are left to each BOU and Biller integration.
-
 ## Summary of APIs
 
 | Stage | API | Name |
