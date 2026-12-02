@@ -92,11 +92,11 @@ Vehicle arrives at the forecourt lane; the FASTag RFID reader captures the vehic
 
 ## API-BLR-BOU-01: Fuel Precheck Initiation
 
-`POST /bou/api/v1/fuel/precheck` · Biller → BOU · synchronous, signed
+`POST /bou/api/v1/fuel/precheck` · Biller → BOU · synchronous
 
 ### Purpose
 
-Sent when a vehicle's tag is read at a specific pump, before the nozzle is authorised. The BOU verifies the device, asks BBPS (`API-BOU-BBPS-01`) and answers with the token and how to set the pump.
+Sent when a vehicle's tag is read at a specific pump, before the nozzle is authorised. The BOU authenticates the request, asks BBPS (`API-BOU-BBPS-01`) and answers with the token and how to set the pump.
 
 ### Request Schema
 
@@ -120,13 +120,13 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `requestId` | String(64) | Yes | Precheck ID, unique within the station; repeated unchanged on a resend |
-| `deviceId` | String(32) | Yes | Forecourt hardware device originating the request (e.g. Station Edge Gateway, Forecourt Controller (FCC), or lane RFID reader terminal), provisioned and bound to this station/lane during BOU onboarding |
+| `deviceId` | String(32) | Opt | Optional; BOU-defined authentication/device identifier (e.g. Station Edge Gateway, Forecourt Controller, or lane terminal) if the BOU authenticates per device rather than at the station/OMC level (not forwarded to BBPS) |
 | `fastagId` | String(24) | Yes | FASTag ID (EPC): 24 hex characters, upper case |
 | `fuel.stationCode` | String(32) | Yes | Station (outlet) code |
 | `fuel.laneNumber` | Integer | Yes | Lane of the pump the vehicle is at; the token is bound to station, dispenser and lane |
 | `fuel.dispenserId` | String(32) | Yes | Fuel dispenser identifier |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this send or attempt |
-| `signature` | String(64) | Yes | 64-char hex HMAC-SHA256 signature computed with the device's secret key to prove device authenticity and payload integrity (verified by the BOU, not forwarded to BBPS) |
+| `signature` | String(64) | Opt | Optional; BOU-defined request signature (e.g. 64-char hex HMAC-SHA256) used when the BOU authenticates payloads via per-device/biller signing instead of mTLS or API keys (not forwarded to BBPS) |
 
 ### Response Schema
 
@@ -172,7 +172,7 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 | `validitySeconds` | Integer | Cond | If eligible. Token life in seconds; the trigger must arrive within it. The pump's start timeout is separate |
 | `expiresAt` | String (ISO 8601, UTC) | Cond | If eligible. The same deadline as an absolute time, set by BBPS |
 | `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (see `API-BOU-BBPS-01`) |
-| `errorCode` | String(16) | Cond | If `ERROR`: `ERR_BLR_001`, `ERR_BLR_002`, `ERR_BLR_004`–`ERR_BLR_008` (Appendix B: Error Catalogue) |
+| `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation, auth, or upstream failure) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
 
@@ -184,7 +184,7 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 
 ### Purpose
 
-The BOU verifies the forecourt `deviceId` and `signature` itself (neither field is forwarded to BBPS) and passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`) unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimit`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
+The BOU handles biller/forecourt authentication itself (any BOU–Biller auth fields such as `deviceId` or `signature` are not forwarded to BBPS) and passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`) unchanged. BBPS checks the registration and the biller (MCC `5541`/`5542`), works out `availableLimit`, and issues a token (`ISSUED`) bound to the station, dispenser and lane.
 
 | `fuel.fillType` | How `availableLimit` is calculated | Pump behaviour |
 | :--- | :--- | :--- |
@@ -305,7 +305,7 @@ The BOU verifies the forecourt `deviceId` and `signature` itself (neither field 
 
 ## API-BLR-BOU-02: Fuelling Completion & Payment Trigger
 
-`POST /bou/api/v1/fuel/trigger` · Biller → BOU · synchronous, signed
+`POST /bou/api/v1/fuel/trigger` · Biller → BOU · synchronous
 
 ### Purpose
 
@@ -351,7 +351,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 | :--- | :--- | :--- | :--- |
 | `triggerId` | String(64) | Yes | Biller's sale ID, unique within the station; the same on every resend |
 | `precheckRefId` | String(64) | Yes | The token issued at precheck |
-| `deviceId` | String(32) | Yes | Forecourt hardware device originating the request (e.g. Station Edge Gateway, Forecourt Controller (FCC), or lane RFID reader terminal), provisioned and bound to this station/lane during BOU onboarding |
+| `deviceId` | String(32) | Opt | Optional; BOU-defined authentication/device identifier (e.g. Station Edge Gateway, Forecourt Controller, or lane terminal) if the BOU authenticates per device rather than at the station/OMC level (not forwarded to BBPS) |
 | `amount` | String (Decimal, 2 d.p.) | Yes | Sale amount in INR (2 decimal places); more than `"0.00"` |
 | `startedAt` | String (ISO 8601, UTC) | Yes | Timestamp when nozzle was lifted (flow started) |
 | `completedAt` | String (ISO 8601, UTC) | Yes | Timestamp when nozzle was hung up |
@@ -365,7 +365,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 | `fuel.startTotalizerMl` | Long | Yes | Nozzle totalizer reading before the fill (mL) |
 | `fuel.endTotalizerMl` | Long | Yes | Nozzle totalizer reading after the fill (mL) |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Time of this send or attempt |
-| `signature` | String(64) | Yes | 64-char hex HMAC-SHA256 signature computed with the device's secret key to prove device authenticity and payload integrity (verified by the BOU, not forwarded to BBPS) |
+| `signature` | String(64) | Opt | Optional; BOU-defined request signature (e.g. 64-char hex HMAC-SHA256) used when the BOU authenticates payloads via per-device/biller signing instead of mTLS or API keys (not forwarded to BBPS) |
 
 ### Response Schema
 
@@ -403,7 +403,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 | `triggerRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: the `head.refId` the BOU sent to BBPS |
 | `precheckRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: echoed |
 | `rejectReason` | String(32) | Cond | If `REJECTED`: `TOKEN_NOT_FOUND`, `TOKEN_EXPIRED` or `TOKEN_CLOSED` (Appendix B: Error Catalogue) |
-| `errorCode` | String(16) | Cond | If `ERROR`: `ERR_BLR_002`, `ERR_BLR_004`–`ERR_BLR_009`, `ERR_BLR_011` (Appendix B: Error Catalogue) |
+| `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation/auth failure, BBPS timeout requiring resend, or token conflict requiring hold/reconciliation) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
 
@@ -919,20 +919,6 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 
 ## Appendix B: Error Catalogue
 
-### Biller ↔ BOU (`ERR_BLR_*`)
-
-| Code | HTTP | Meaning | Used by |
-| :--- | :--- | :--- | :--- |
-| `ERR_BLR_001` | 400 | Invalid FASTag ID format | Precheck |
-| `ERR_BLR_002` | 403 | Station suspended or inactive | Precheck, trigger |
-| `ERR_BLR_004` | 401 | Unknown device | Precheck, trigger |
-| `ERR_BLR_005` | 403 | Device not registered for this station, dispenser or lane | Precheck, trigger |
-| `ERR_BLR_006` | 400 | Timestamp outside the allowed window | Precheck, trigger |
-| `ERR_BLR_007` | 401 | Signature check failed | Precheck, trigger |
-| `ERR_BLR_008` | 400 | Malformed request or missing field | All |
-| `ERR_BLR_009` | 504 | BBPS didn't answer in time; the outcome is unknown, resend | Trigger |
-| `ERR_BLR_011` | 409 | Token already used by another sale; don't collect until resolved | Trigger |
-
 ### Biller answers to BOU webhooks
 
 | Code | Meaning | BOU action |
@@ -951,7 +937,7 @@ Unanswered or failed decline webhooks are retried.
 | `TRG01` | Token not found | `REJECTED` | `TOKEN_NOT_FOUND` | — |
 | `TRG02` | Trigger arrived after `expiresAt` | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
 | `TRG03` | Token already closed | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
-| `TRG04` | Token already used by another sale (a different `triggerId`): locked, in progress or paid | `ERROR` | `ERR_BLR_011` | Unchanged |
+| `TRG04` | Token already used by another sale (a different `triggerId`): locked, in progress or paid | `ERROR` | Conflict — hold / reconcile, do not collect blindly | Unchanged |
 | `TRG05` | Biller, station, dispenser or lane differs from the precheck | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
 
 ### Other BOU ↔ BBPS codes
