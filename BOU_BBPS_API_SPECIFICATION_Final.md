@@ -186,8 +186,8 @@ The BOU passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserI
 
 | `fuel.fillType` | How `availableLimit` is calculated | Pump behaviour |
 | :--- | :--- | :--- |
-| `AMOUNT` | Lowest of: customer's configured fill amount, the hard cap, and the amount available under the configured customer payment model (see Open Items) | Pump is preset to `availableLimit` |
-| `FULL_TANK` | Lowest of: the hard cap, and the amount available under the configured customer payment model (see Open Items) | Pump fills until the tank is full, stopping at `availableLimit` if reached first |
+| `AMOUNT` | Lowest of: customer's configured fill amount, the hard cap, and the amount available under the configured customer payment model | Pump is preset to `availableLimit` |
+| `FULL_TANK` | Lowest of: the hard cap, and the amount available under the configured customer payment model | Pump fills until the tank is full, stopping at `availableLimit` if reached first |
 
 * **Hard cap**: the maximum cost of any single fill — `"10000.00"` INR (₹10,000.00) by default, configurable up to `"15000.00"` INR (₹15,000.00).
 * **No response from BBPS within 180 s**: if BBPS fails to respond to `API-BOU-BBPS-01` within 180 s, the BOU replies `SYSTEM_TIMEOUT` to the pump (`API-BLR-BOU-01`) so the lane isn't blocked, while retrying `API-BOU-BBPS-01` in the background with the same `head.refId`.
@@ -409,7 +409,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 
 ### Purpose
 
-The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`, `fuelType`, `volumeMl`, `unitPricePerL`) unchanged. BBPS validates the token in strict check order (`TRG01`–`TRG05` below) and stops at the first failure; when all checks pass (`0000`), BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, and requests payment from the COU under the configured customer payment model (see Open Items).
+The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`, `fuelType`, `volumeMl`, `unitPricePerL`) unchanged. BBPS validates the token in strict check order (`TRG01`–`TRG05` below) and stops at the first failure; when all checks pass (`0000`), BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, and requests payment from the COU under the configured customer payment model.
 
 ### Request Schema
 
@@ -520,7 +520,7 @@ Evaluated in check order (`1`–`5`), stopping at the first failure:
 
 ### Purpose
 
-After the COU collects the payment under the configured customer payment model (see Open Items), it sends the synchronous `BillPaymentRequest` (`E1`). BBPS accepts it only for a `TRIGGERED` token, moves the token to `IN_PROGRESS`, and forwards it here (`E2`).
+After the COU collects the payment under the configured customer payment model, it sends the synchronous `BillPaymentRequest` (`E1`). BBPS accepts it only for a `TRIGGERED` token, moves the token to `IN_PROGRESS`, and forwards it here (`E2`).
 
 The BOU validates E2 synchronously and returns the final business verdict directly in the E2 response:
 * **`000` (Success):** E2 passes the BOU's checks. BBPS marks the token `CONSUMED` (`supportDeemed` = `Yes`, so an accepted success cannot be reversed), updates the amount available, and confirms the payment directly to the COU in the `E1` response; the BOU then sends the payment credit (`API-BOU-BLR-01`).
@@ -580,10 +580,10 @@ The BOU validates E2 synchronously and returns the final business verdict direct
 | `amount.amt.amount` | String (Decimal, 2 d.p.) | Yes | Payment amount in INR (2 decimal places); must equal the trigger's `amount` |
 | `amount.amt.custConvFee` | String (Decimal, 2 d.p.) | Yes | Customer convenience fee (`"0.00"`) |
 | `amount.amt.currency` | String(3) | Yes | ISO 4217 numeric currency code (`356` for INR) |
-| `paymentMethod.paymentMode` | String(50) | Yes | A BBPS payment mode; determined by the configured customer payment model (see Open Items) |
+| `paymentMethod.paymentMode` | String(50) | Yes | A BBPS payment mode; determined by the configured customer payment model |
 | `paymentMethod.autoPay` | String(3) | Cond | `Yes` (payment made automatically). The BOU doesn't reject an E2 without it |
-| `paymentMethod.paymentFlowIdentification` | String | Cond | Determined by the configured customer payment model (see Open Items). The BOU doesn't reject an E2 without it |
-| `paymentMethod.payerAccountType` | String | Cond | Determined by the configured customer payment model (see Open Items). The BOU doesn't reject an E2 without it |
+| `paymentMethod.paymentFlowIdentification` | String | Cond | Determined by the configured customer payment model. The BOU doesn't reject an E2 without it |
+| `paymentMethod.payerAccountType` | String | Cond | Determined by the configured customer payment model. The BOU doesn't reject an E2 without it |
 | `paymentMethod.quickPay` | String(3) | Yes | `Yes` |
 | `paymentMethod.splitPay` | String(3) | Yes | `No` |
 
@@ -642,7 +642,7 @@ The BOU validates E2 synchronously and returns the final business verdict direct
 | `reason.approvalRefNum` | String(100) | Cond | On `Successful`: BOU's approval reference (4 to 100 chars), sent to the biller in `API-BOU-BLR-01` and to the COU in `E1` (`AB123456` on failure) |
 | `reason.responseCode` | String(3) | Cond | On `Successful`: `000` (success) or `200` (failure) |
 | `reason.responseReason` | String(50) | Cond | On `Successful`: `Successful` or `Failure` |
-| `reason.complianceRespCd` | String(6) | Cond | On `200` failure. Values to be decided (see Open Items) |
+| `reason.complianceRespCd` | String(6) | Cond | On `200` failure: BBPS compliance response code |
 | `reason.complianceReason` | String(100) | Cond | On `200` failure: `Amount differs from the trigger`, `Not an accepted sale`, `Sale declined or closed` or `Sale already paid` |
 | `billerResponse.amount` | String (Decimal, 2 d.p.) | Cond | Amount in INR (2 decimal places); equals the E2 amount |
 | `errorMessages` | Array | Cond | Included on `VALIDATION_ERR`: list of `{ errorCd, errorDtl }` |
@@ -793,7 +793,7 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 
 ### Purpose
 
-Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fuel AutoPay, so the attendant collects payment the normal way (cash, card, UPI QR). It follows `API-BBPS-BOU-01` and is never sent together with a payment credit for the same sale. If the vehicle has already left (the biller released it before the result), the sale stays unpaid (see Open Items). The biller's follow-up isn't reported back.
+Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fuel AutoPay, so the attendant collects payment the normal way (cash, card, UPI QR). It follows `API-BBPS-BOU-01` and is never sent together with a payment credit for the same sale. If the vehicle has already left (the biller released it before the result), the sale stays unpaid per the configured settlement/risk model. The biller's follow-up isn't reported back.
 
 ### Request Schema
 
@@ -850,18 +850,6 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 | `notificationId` | String(64) | Yes | Echoed |
 | `laneStatus` | String(32) | Cond | If `ACKNOWLEDGED`: `MANUAL_PAYMENT_ACTIVE` (the sale is switched to manual payment) |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
-
----
-
-## Open Items
-
-| Item | What is open |
-| :--- | :--- |
-| Payment model (D1) | Customer payment model: what the precheck checks, how the COU collects the payment, `paymentMode`, `paymentFlowIdentification` and `payerAccountType` in E2, and who carries the loss when a payment fails after the vehicle has left |
-| Reader placement and vehicle confirmation at the nozzle | How billers confirm the vehicle at the nozzle with their readers needs more thought |
-| FASTag changes hands or is copied | A car sold with its tag, or a copied tag, is charged to the registered customer. A registration-side control is needed (for example a tag status check with NETC) |
-| Failure codes (`complianceRespCd`) | `reason.complianceRespCd` values for a failed E2 response (`200`) are to be finalized with BBPS (the `complianceReason` texts may adjust with them) |
-| `billerResponse` in a failed E2 response | Confirm with BBPS whether `billerResponse` is required on a failed E2 response (`200`) |
 
 ---
 
