@@ -484,14 +484,14 @@ The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`,
 
 Evaluated in check order (`1`–`5`), stopping at the first failure:
 
-| Order | BBPS `rspCd` | Check & meaning | Pump `statusCode` | Pump `rejectReason` / guidance | Token afterwards |
+| Order | BBPS `rspCd` | Meaning | Pump `statusCode` | Pump `rejectReason` / guidance | Token afterwards |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | — | `0000` | All checks pass; token locked to this sale and payment requested from the COU | `ACCEPTED` | — | `TRIGGERED` |
-| 1 | `TRG01` | Token exists — fails with **Token not found** | `REJECTED` | `TOKEN_NOT_FOUND` | — |
-| 2 | `TRG02` | Token hasn't expired (arrived by `expiresAt`) — fails with **Token expired** | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
-| 3 | `TRG03` | Token hasn't been closed — fails with **Token already closed** | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
-| 4 | `TRG04` | Token isn't already used by another `triggerId` (locked, in progress or paid) — fails with **Duplicate/used token** | `ERROR` | Conflict — hold / reconcile, do not collect blindly | Unchanged |
-| 5 | `TRG05` | Biller, station, dispenser and lane match precheck — fails with **Pump/biller mismatch** | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
+| 1 | `TRG01` | **Token not found** (`precheckRefId` does not exist) | `REJECTED` | `TOKEN_NOT_FOUND` | — |
+| 2 | `TRG02` | **Token expired** (trigger arrived after `expiresAt`) | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
+| 3 | `TRG03` | **Token already closed** (previously rejected or closed without payment) | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
+| 4 | `TRG04` | **Token already used by another `triggerId`** (locked, in progress, or paid by a different sale) | `ERROR` | Conflict — hold / reconcile, do not collect blindly | Unchanged |
+| 5 | `TRG05` | **Pump/biller mismatch** (biller, station, dispenser, or lane differs from precheck) | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
 
 ---
 
