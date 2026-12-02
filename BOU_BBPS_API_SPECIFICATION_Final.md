@@ -20,11 +20,13 @@ Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations u
 | Stage 3 - Payment | `API-BBPS-BOU-01` | Trigger Response & Decline Forward |
 | Stage 3 - Payment | `API-BOU-BLR-02` | Trigger Decline & Manual Fallback Notification |
 
+> Note: Stages 1–2 and `E1` (COU → BBPS BillPaymentRequest) / `E2` (BBPS → BOU BillPaymentRequest forward) in Stage 3 are synchronous (`E2`'s confirmation marks the token `CONSUMED` and `E1`'s confirmation finalizes payment with the COU).
+
 ---
 
-## End-to-End API Flow (Grouped by Stage)
+# Stage 1 - Precheck and Presetting
 
-> Note: Stages 1–2 and `E1` (COU → BBPS BillPaymentRequest) / `E2` (BBPS → BOU BillPaymentRequest forward) in Stage 3 are synchronous (`E2`'s confirmation marks the token `CONSUMED` and `E1`'s confirmation finalizes payment with the COU). Confirmation/webhook `[ACK]` responses are highlighted in purple in the rendered diagram.
+Vehicle arrives at the forecourt lane; the FASTag RFID reader captures the vehicle's `fastagId` (where exactly one tag is read in the lane's zone), and an ANPR camera may optionally capture the vehicle registration number.
 
 ```mermaid
 sequenceDiagram
@@ -32,10 +34,9 @@ sequenceDiagram
     participant BLR as Biller Forecourt
     participant BOU as BOU
     participant BBPS as BBPS / Central Registry
-    participant COU as COU (Customer Operating Unit)
 
     rect rgb(235, 245, 255)
-        Note over BLR,COU: Stage 1 - Precheck and Presetting
+        Note over BLR,BBPS: Stage 1 - Precheck and Presetting
         Note over BLR: Vehicle arrives at lane, FASTag RFID captures fastagId (optional ANPR for reg. no.)
         BLR->>BOU: API-BLR-BOU-01: Fuel Precheck Initiation
         BOU->>BBPS: API-BOU-BBPS-01: Vehicle Fuel Precheck
@@ -48,47 +49,7 @@ sequenceDiagram
             BOU-->>BLR: NOT_ELIGIBLE / ERROR (no preset, manual payment)
         end
     end
-
-    rect rgb(240, 250, 240)
-        Note over BLR,COU: Stage 2 - Fuel Dispensing
-        Note over BLR: Vehicle confirmed at nozzle, fuels up to preset or ceiling
-        BLR->>BOU: API-BLR-BOU-02: Fuelling Completion & Trigger (fuel.*, amount)
-        BOU->>BBPS: API-BOU-BBPS-02: Fuel Payment Trigger
-        alt Path A (Happy Path) - Token valid and ACCEPTED
-            BBPS-->>BOU: ACCEPTED (0000)
-            BOU-->>BLR: ACCEPTED (payment started, not yet paid)
-            BBPS->>COU: Request payment for locked token
-        else Path B (Failure Path) - Token expired or invalid
-            BBPS-->>BOU: REJECTED (e.g. TRG02 TOKEN_EXPIRED)
-            BOU-->>BLR: REJECTED (collect payment manually)
-        end
-    end
-
-    rect rgb(255, 248, 235)
-        Note over BLR,COU: Stage 3 - Payment
-        alt Path A (Happy Path) - Payment succeeds
-            COU->>BBPS: E1 (COU → BBPS): BillPaymentRequest (payment collected)
-            BBPS->>BOU: API-BBPS-BOU-02 (E2: BBPS → BOU): BillPaymentRequest Forward
-            BOU-->>BBPS: [ACK] Confirmed (000 Successful, amount verified, approvalRefNum), token CONSUMED
-            BBPS-->>COU: [ACK] Confirmed (payment final + approvalRefNum)
-            BOU->>BLR: API-BOU-BLR-01: Payment Notification (sale is paid)
-            Note over BLR: Payment received notification in POS machine
-            BLR-->>BOU: [ACK] CONFIRMED (invoiceNumber)
-        else Path B (Failure Path) - Payment declined, failed or timed out
-            COU-->>BBPS: Payment declined / timeout
-            BBPS->>BOU: API-BBPS-BOU-01: Decline (DECLINED / TIMEOUT), token DECLINED
-            BOU-->>BBPS: [ACK] ACK (0000)
-            BOU->>BLR: API-BOU-BLR-02: Trigger Decline & Manual Fallback
-            BLR-->>BOU: [ACK] ACKNOWLEDGED (MANUAL_PAYMENT_ACTIVE)
-        end
-    end
 ```
-
----
-
-# Stage 1 - Precheck and Presetting
-
-Vehicle arrives at the forecourt lane; the FASTag RFID reader captures the vehicle's `fastagId` (where exactly one tag is read in the lane's zone), and an ANPR camera may optionally capture the vehicle registration number.
 
 ## API-BLR-BOU-01: Fuel Precheck Initiation
 
@@ -298,6 +259,30 @@ The BOU passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserI
 ---
 
 # Stage 2 - Fuel Dispensing
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant BLR as Biller Forecourt
+    participant BOU as BOU
+    participant BBPS as BBPS / Central Registry
+    participant COU as COU (Customer Operating Unit)
+
+    rect rgb(240, 250, 240)
+        Note over BLR,COU: Stage 2 - Fuel Dispensing
+        Note over BLR: Vehicle confirmed at nozzle, fuels up to preset or ceiling
+        BLR->>BOU: API-BLR-BOU-02: Fuelling Completion & Trigger (fuel.*, amount)
+        BOU->>BBPS: API-BOU-BBPS-02: Fuel Payment Trigger
+        alt Path A (Happy Path) - Token valid and ACCEPTED
+            BBPS-->>BOU: ACCEPTED (0000)
+            BOU-->>BLR: ACCEPTED (payment started, not yet paid)
+            BBPS->>COU: Request payment for locked token
+        else Path B (Failure Path) - Token expired or invalid
+            BBPS-->>BOU: REJECTED (e.g. TRG02 TOKEN_EXPIRED)
+            BOU-->>BLR: REJECTED (collect payment manually)
+        end
+    end
+```
 
 ## API-BLR-BOU-02: Fuelling Completion & Payment Trigger
 
@@ -511,6 +496,36 @@ Evaluated in check order (`1`–`5`), stopping at the first failure:
 ---
 
 # Stage 3 - Payment
+
+> Note: Confirmation/webhook `[ACK]` responses are highlighted in purple in the rendered diagram.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant BLR as Biller Forecourt
+    participant BOU as BOU
+    participant BBPS as BBPS / Central Registry
+    participant COU as COU (Customer Operating Unit)
+
+    rect rgb(255, 248, 235)
+        Note over BLR,COU: Stage 3 - Payment
+        alt Path A (Happy Path) - Payment succeeds
+            COU->>BBPS: E1 (COU → BBPS): BillPaymentRequest (payment collected)
+            BBPS->>BOU: API-BBPS-BOU-02 (E2: BBPS → BOU): BillPaymentRequest Forward
+            BOU-->>BBPS: [ACK] Confirmed (000 Successful, amount verified, approvalRefNum), token CONSUMED
+            BBPS-->>COU: [ACK] Confirmed (payment final + approvalRefNum)
+            BOU->>BLR: API-BOU-BLR-01: Payment Notification (sale is paid)
+            Note over BLR: Payment received notification in POS machine
+            BLR-->>BOU: [ACK] CONFIRMED (invoiceNumber)
+        else Path B (Failure Path) - Payment declined, failed or timed out
+            COU-->>BBPS: Payment declined / timeout
+            BBPS->>BOU: API-BBPS-BOU-01: Decline (DECLINED / TIMEOUT), token DECLINED
+            BOU-->>BBPS: [ACK] ACK (0000)
+            BOU->>BLR: API-BOU-BLR-02: Trigger Decline & Manual Fallback
+            BLR-->>BOU: [ACK] ACKNOWLEDGED (MANUAL_PAYMENT_ACTIVE)
+        end
+    end
+```
 
 ## API-BBPS-BOU-02 (E2: BBPS → BOU): Inbound BillPaymentRequest Forward
 
