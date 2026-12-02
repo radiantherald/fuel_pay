@@ -12,13 +12,13 @@ Fuel AutoPay enables automatic, cashless fuel payments at retail fuel stations u
 | Stage | API | Name |
 | :--- | :--- | :--- |
 | Stage 1 - Precheck and Presetting | `API-BLR-BOU-PRECHECK` | Fuel Precheck Initiation |
-| Stage 1 - Precheck and Presetting | `API-BOU-BBPS-PRECHECK` | Vehicle Fuel Precheck Request |
-| Stage 2 - Fuel Dispensing | `API-BLR-BOU-TRIGGER` | Fuelling Completion & Payment Trigger |
+| Stage 1 - Precheck and Presetting | `API-BOU-BBPS-VERIFY` | Vehicle Fuel Precheck Request |
+| Stage 2 - Fuel Dispensing | `API-BLR-BOU-COMPLETE` | Fuelling Completion & Payment Trigger |
 | Stage 2 - Fuel Dispensing | `API-BOU-BBPS-TRIGGER` | Fuel Payment Trigger Request |
 | Stage 3 - Payment | `API-BBPS-BOU-PAYMENT` (`E2`: BBPS → BOU) | Inbound BillPaymentRequest Forward |
 | Stage 3 - Payment | `API-BOU-BLR-PAID` | Payment Notification & Forecourt Release |
 | Stage 3 - Payment | `API-BBPS-BOU-DECLINE` | Trigger Response & Decline Forward |
-| Stage 3 - Payment | `API-BOU-BLR-DECLINE` | Trigger Decline & Manual Fallback Notification |
+| Stage 3 - Payment | `API-BOU-BLR-FALLBACK` | Trigger Decline & Manual Fallback Notification |
 
 > Note: Stages 1–2 and `E1` (COU → BBPS BillPaymentRequest) / `E2` (BBPS → BOU BillPaymentRequest forward) in Stage 3 are synchronous (`E2`'s confirmation marks the token `CONSUMED` and `E1`'s confirmation finalizes payment with the COU).
 
@@ -39,7 +39,7 @@ sequenceDiagram
         Note over BLR,BBPS: Stage 1 - Precheck and Presetting
         Note over BLR: Vehicle arrives at lane, FASTag RFID captures fastagId (optional ANPR for reg. no.)
         BLR->>BOU: API-BLR-BOU-PRECHECK: Fuel Precheck Initiation
-        BOU->>BBPS: API-BOU-BBPS-PRECHECK: Vehicle Fuel Precheck
+        BOU->>BBPS: API-BOU-BBPS-VERIFY: Vehicle Fuel Precheck
         alt Path A (Happy Path) - Vehicle eligible
             BBPS-->>BOU: eligible + precheckRefId + limit + fuel.fuelType (0000)
             BOU-->>BLR: SUCCESS (precheckRefId + limit + fuel.fuelType)
@@ -57,7 +57,7 @@ sequenceDiagram
 
 ### Purpose
 
-Sent when a vehicle's tag is read at a specific pump, before the nozzle is authorised. The BOU forwards the precheck to BBPS (`API-BOU-BBPS-PRECHECK`) and answers with the token and how to set the pump.
+Sent when a vehicle's tag is read at a specific pump, before the nozzle is authorised. The BOU forwards the precheck to BBPS (`API-BOU-BBPS-VERIFY`) and answers with the token and how to set the pump.
 
 ### Request Schema
 
@@ -123,19 +123,19 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 | `responseCode` | String(16) | Yes | `SUCCESS`, `NOT_ELIGIBLE` or `ERROR` |
 | `eligible` | Boolean | Yes | `true` only for `SUCCESS` |
 | `precheckRefId` | String(35) | Cond | If eligible. The token issued by BBPS (opaque to the biller), sent back in the trigger |
-| `availableLimit` | String (Decimal, 2 d.p.) | Cond | If eligible. The most the pump may dispense in INR (2 decimal places): the preset for `AMOUNT`, the ceiling for `FULL_TANK` (rule in `API-BOU-BBPS-PRECHECK`) |
+| `availableLimit` | String (Decimal, 2 d.p.) | Cond | If eligible. The most the pump may dispense in INR (2 decimal places): the preset for `AMOUNT`, the ceiling for `FULL_TANK` (rule in `API-BOU-BBPS-VERIFY`) |
 | `fuel.fillType` | String(16) | Cond | If eligible. `AMOUNT`: preset the pump to `availableLimit`. `FULL_TANK`: fill until the tank is full, stopping at `availableLimit` if it is reached first |
 | `fuel.fuelType` | String(8) | Cond | If eligible. The registered fuel family (`PETROL` or `DIESEL`); the pump opens only this family's nozzles, and the grade (e.g. XP95) is chosen at the pump |
 | `validitySeconds` | Integer | Cond | If eligible. Token life in seconds; the trigger must arrive within it. The pump's start timeout is separate |
 | `expiresAt` | String (ISO 8601, UTC) | Cond | If eligible. The same deadline as an absolute time, set by BBPS |
-| `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (see `API-BOU-BBPS-PRECHECK`) |
+| `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (see `API-BOU-BBPS-VERIFY`) |
 | `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation or upstream failure) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
 
 ---
 
-## API-BOU-BBPS-PRECHECK: Vehicle Fuel Precheck Request
+## API-BOU-BBPS-VERIFY: Vehicle Fuel Precheck Request
 
 `POST /bbps/fuel-autopay/1.0/precheck/{refId}` · BOU → BBPS · synchronous
 
@@ -149,7 +149,7 @@ The BOU passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserI
 | `FULL_TANK` | Lowest of: the hard cap, and the amount available under the configured customer payment model | Pump fills until the tank is full, stopping at `availableLimit` if reached first |
 
 * **Hard cap**: the maximum cost of any single fill — `"10000.00"` INR (₹10,000.00) by default, configurable up to `"15000.00"` INR (₹15,000.00).
-* **No response from BBPS within 180 s**: if BBPS fails to respond to `API-BOU-BBPS-PRECHECK` within 180 s, the BOU replies `SYSTEM_TIMEOUT` to the pump (`API-BLR-BOU-PRECHECK`) so the lane isn't blocked, while retrying `API-BOU-BBPS-PRECHECK` in the background with the same `head.refId`.
+* **No response from BBPS within 180 s**: if BBPS fails to respond to `API-BOU-BBPS-VERIFY` within 180 s, the BOU replies `SYSTEM_TIMEOUT` to the pump (`API-BLR-BOU-PRECHECK`) so the lane isn't blocked, while retrying `API-BOU-BBPS-VERIFY` in the background with the same `head.refId`.
 
 ### Request Schema
 
@@ -271,7 +271,7 @@ sequenceDiagram
     rect rgb(240, 250, 240)
         Note over BLR,COU: Stage 2 - Fuel Dispensing
         Note over BLR: Vehicle confirmed at nozzle, fuels up to preset or ceiling
-        BLR->>BOU: API-BLR-BOU-TRIGGER: Fuelling Completion & Trigger (fuel.*, amount)
+        BLR->>BOU: API-BLR-BOU-COMPLETE: Fuelling Completion & Trigger (fuel.*, amount)
         BOU->>BBPS: API-BOU-BBPS-TRIGGER: Fuel Payment Trigger
         alt Path A (Happy Path) - Token valid and ACCEPTED
             BBPS-->>BOU: ACCEPTED (0000)
@@ -284,7 +284,7 @@ sequenceDiagram
     end
 ```
 
-## API-BLR-BOU-TRIGGER: Fuelling Completion & Payment Trigger
+## API-BLR-BOU-COMPLETE: Fuelling Completion & Payment Trigger
 
 `POST /bou/api/v1/fuel/trigger` · Biller → BOU · synchronous
 
@@ -521,7 +521,7 @@ sequenceDiagram
             COU-->>BBPS: Payment declined / timeout
             BBPS->>BOU: API-BBPS-BOU-DECLINE: Decline (DECLINED / TIMEOUT), token DECLINED
             BOU-->>BBPS: [ACK] ACK (0000)
-            BOU->>BLR: API-BOU-BLR-DECLINE: Trigger Decline & Manual Fallback
+            BOU->>BLR: API-BOU-BLR-FALLBACK: Trigger Decline & Manual Fallback
             BLR-->>BOU: [ACK] ACKNOWLEDGED (MANUAL_PAYMENT_ACTIVE)
         end
     end
@@ -736,7 +736,7 @@ Tells the biller the sale is paid. It is sent only after BBPS has received the B
 
 ### Purpose
 
-Sent once per token, when it becomes `DECLINED`. That only happens after an `ACCEPTED` trigger, never to an unused, expired or closed token. The BOU handles each decline notice once and sends the decline webhook (`API-BOU-BLR-DECLINE`).
+Sent once per token, when it becomes `DECLINED`. That only happens after an `ACCEPTED` trigger, never to an unused, expired or closed token. The BOU handles each decline notice once and sends the decline webhook (`API-BOU-BLR-FALLBACK`).
 
 | Cause | `status` | `reason` |
 | :--- | :--- | :--- |
@@ -800,7 +800,7 @@ Sent once per token, when it becomes `DECLINED`. That only happens after an `ACC
 
 ---
 
-## API-BOU-BLR-DECLINE: Trigger Decline & Manual Fallback Notification
+## API-BOU-BLR-FALLBACK: Trigger Decline & Manual Fallback Notification
 
 `POST {billerBaseUrl}/biller/webhook/fuel/trigger-decline` · BOU → Biller · webhook
 
