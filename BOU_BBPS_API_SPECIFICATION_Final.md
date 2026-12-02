@@ -375,7 +375,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-TRIGGER`).
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `statusCode` | String(16) | Yes | `ACCEPTED` (payment started, not yet paid), `REJECTED` (token invalid, expired or closed; collect payment manually while the vehicle is still at the pump) or `ERROR` (outcome unknown; resend) |
+| `statusCode` | String(16) | Yes | `ACCEPTED` (payment started, not yet paid), `REJECTED` (token invalid, expired or closed; collect payment manually while the vehicle is still at the pump) or `ERROR` (failure, timeout or token conflict; see `errorCode`) |
 | `triggerId` | String(64) | Yes | Echoed, so the gateway can clear its outbox |
 | `triggerRefId` | String(35) | Cond | If `ACCEPTED` or `REJECTED`: the `head.refId` the BOU sent to BBPS |
 | `precheckRefId` | String(35) | Cond | If `ACCEPTED` or `REJECTED`: echoed |
@@ -901,7 +901,7 @@ BBPS holds one token per sale attempt. Every change of state is a single conditi
 | :--- | :--- | :--- |
 | — | `ISSUED` | Precheck eligible |
 | `ISSUED` | `TRIGGERED` | Trigger accepted |
-| `ISSUED` | `CLOSED` (`REJECTED`) | BBPS rejects the trigger (`TRG05`) |
+| `ISSUED` | `CLOSED` (`REJECTED`) | BBPS rejects the trigger for mismatch (`TRG05`) |
 | `ISSUED` | `EXPIRED` | No trigger before `expiresAt` |
 | `TRIGGERED` | `IN_PROGRESS` | The COU's payment (`E1`: COU → BBPS) arrives |
 | `TRIGGERED` | `DECLINED` | The COU declines, or no payment within 180 s of `ACCEPTED` |
