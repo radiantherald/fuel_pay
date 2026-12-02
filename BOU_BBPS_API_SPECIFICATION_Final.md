@@ -707,18 +707,10 @@ Tells the biller the sale is paid. It is sent only after BBPS has received the B
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `status` | String(16) | Yes | `CONFIRMED` (or `ERROR` with `errorCode` if rejected by the biller) |
+| `status` | String(16) | Yes | `CONFIRMED` (or `ERROR` if delivery/validation fails) |
 | `creditId` | String(64) | Yes | Echoed |
 | `invoiceNumber` | String(32) | Cond | If `CONFIRMED`: the station's GST invoice number; a repeat gets the same number |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
-
-#### Webhook Error Handling (if Biller returns `ERROR`)
-
-| Code | Meaning | BOU action |
-| :--- | :--- | :--- |
-| `UNKNOWN_SALE` | The biller has no sale for this `triggerId` | Retry later, then route to the exception queue |
-| `AMOUNT_DIFFERS` | The amount doesn't match the biller's sale | Route to the exception queue for manual review; the payment is final |
-| `BAD_SIGNATURE` | The BOU webhook signature/auth check failed (if signing is used) | Route to the exception queue for manual review |
 
 ---
 
@@ -851,12 +843,10 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `status` | String(16) | Yes | `ACKNOWLEDGED` (or `ERROR` if rejected by the biller) |
+| `status` | String(16) | Yes | `ACKNOWLEDGED` (or `ERROR` if delivery/validation fails) |
 | `notificationId` | String(64) | Yes | Echoed |
 | `laneStatus` | String(32) | Cond | If `ACKNOWLEDGED`: `MANUAL_PAYMENT_ACTIVE` (the sale is switched to manual payment) |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
-
-> **Retry behaviour:** Unanswered or failed decline webhooks (e.g., `UNKNOWN_SALE` or auth/signature errors) are retried by the BOU.
 
 ---
 
