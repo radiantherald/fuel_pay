@@ -396,7 +396,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 | `triggerId` | String(64) | Yes | Echoed, so the gateway can clear its outbox |
 | `triggerRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: the `head.refId` the BOU sent to BBPS |
 | `precheckRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: echoed |
-| `rejectReason` | String(32) | Cond | If `REJECTED`: `TOKEN_NOT_FOUND`, `TOKEN_EXPIRED`, `TOKEN_CLOSED` or `WRONG_DISPENSER` (Appendix B: Trigger Outcome Mapping) |
+| `rejectReason` | String(32) | Cond | If `REJECTED`: `TOKEN_NOT_FOUND`, `TOKEN_EXPIRED`, `TOKEN_CLOSED` or `WRONG_DISPENSER` (see `API-BOU-BBPS-02`) |
 | `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation/auth failure, BBPS timeout requiring resend, or token conflict requiring hold/reconciliation) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
@@ -409,17 +409,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 
 ### Purpose
 
-The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`, `fuelType`, `volumeMl`, `unitPricePerL`) unchanged. BBPS validates the token in the order below and stops at the first failure, returning the corresponding `TRG` error code (`rspCd`):
-
-| Check Order | Error Code (`rspCd`) | What it stands for (check & failure meaning) |
-| :--- | :--- | :--- |
-| 1 | `TRG01` | Token exists — fails with **Token not found** |
-| 2 | `TRG02` | Token hasn't expired — fails with **Token expired** (trigger arrived after `expiresAt`) |
-| 3 | `TRG03` | Token hasn't been closed — fails with **Token already closed** |
-| 4 | `TRG04` | Token isn't already used by another sale — fails with **Duplicate/used token** (locked, in progress, or paid by a different `triggerId`) |
-| 5 | `TRG05` | Biller, station, dispenser, and lane match the precheck — fails with **Pump/biller mismatch** |
-
-When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, then requests the payment from the COU under the configured customer payment model (see Open Items). Code meanings and token effects: Appendix B: Trigger Outcome Mapping.
+The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`, `dispenserId`, `fuelType`, `volumeMl`, `unitPricePerL`) unchanged. BBPS validates the token in strict check order (`TRG01`–`TRG05` below) and stops at the first failure; when all checks pass (`0000`), BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as soon as the lock is saved, and requests payment from the COU under the configured customer payment model (see Open Items).
 
 ### Request Schema
 
@@ -505,7 +495,20 @@ When all checks pass, BBPS locks the token (`TRIGGERED`), answers `ACCEPTED` as 
 | `head.ts` | String (ISO 8601, +05:30) | Yes | Response timestamp with Indian offset |
 | `head.ver` | String(4) | Yes | BBPS protocol version (`1.0`) |
 | `status` | String(16) | Yes | `ACCEPTED` or `REJECTED` |
-| `rspCd` | String(5) | Yes | `0000`, or `TRG01`–`TRG05` (Appendix B: Trigger Outcome Mapping) |
+| `rspCd` | String(5) | Yes | `0000`, or `TRG01`–`TRG05` (see Trigger Outcome Codes below) |
+
+#### Trigger Outcome Codes (`0000`, `TRG01`–`TRG05`)
+
+Evaluated in check order (`1`–`5`), stopping at the first failure:
+
+| Order | BBPS `rspCd` | Check & meaning | Pump `statusCode` | Pump `rejectReason` / guidance | Token afterwards |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| — | `0000` | All checks pass; token locked to this sale and payment requested from the COU | `ACCEPTED` | — | `TRIGGERED` |
+| 1 | `TRG01` | Token exists — fails with **Token not found** | `REJECTED` | `TOKEN_NOT_FOUND` | — |
+| 2 | `TRG02` | Token hasn't expired (arrived by `expiresAt`) — fails with **Token expired** | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
+| 3 | `TRG03` | Token hasn't been closed — fails with **Token already closed** | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
+| 4 | `TRG04` | Token isn't already used by another `triggerId` (locked, in progress or paid) — fails with **Duplicate/used token** | `ERROR` | Conflict — hold / reconcile, do not collect blindly | Unchanged |
+| 5 | `TRG05` | Biller, station, dispenser and lane match precheck — fails with **Pump/biller mismatch** | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
 
 ---
 
@@ -521,7 +524,7 @@ After the COU collects the payment under the configured customer payment model (
 
 The BOU validates E2 synchronously and returns the final business verdict directly in the E2 response:
 * **`000` (Success):** E2 passes the BOU's checks. BBPS marks the token `CONSUMED` (`supportDeemed` = `Yes`, so an accepted success cannot be reversed), updates the amount available, and confirms the payment directly to the COU in the `E1` response; the BOU then sends the payment credit (`API-BOU-BLR-01`).
-* **`200` (Failure):** Returned if the amount differs from the trigger's `amount`, if the token isn't a sale the BOU accepted, if the sale is already declined or closed, or if it is already paid by a different payment (another `refId`). BBPS declines the payment to the COU in `E1` (a token that is already `CONSUMED` stays `CONSUMED`; `approvalRefNum` carries `AB123456`). If E2 can't be delivered or fails, BBPS declines the payment (see Appendix C: Token Lifecycle).
+* **`200` (Failure):** Returned if the amount differs from the trigger's `amount`, if the token isn't a sale the BOU accepted, if the sale is already declined or closed, or if it is already paid by a different payment (another `refId`). BBPS declines the payment to the COU in `E1` (a token that is already `CONSUMED` stays `CONSUMED`; `approvalRefNum` carries `AB123456`). If E2 can't be delivered or fails, BBPS declines the payment (see Appendix B: Token Lifecycle).
 
 ### Request Schema
 
@@ -875,24 +878,11 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 | FASTag | RFID-based electronic toll/vehicle tag linked to the customer's payment account |
 | MCC | Merchant Category Code (`5541` service station, `5542` automated fuel dispenser) |
 | OMC | Oil Marketing Company (fuel retailer) |
-| Token | `precheckRefId`: issued at precheck, one per sale attempt (Appendix C: Token Lifecycle) |
+| Token | `precheckRefId`: issued at precheck, one per sale attempt (Appendix B: Token Lifecycle) |
 
 ---
 
-## Appendix B: Trigger Outcome Mapping (`TRG01`–`TRG05`)
-
-| BBPS `rspCd` | Meaning | `statusCode` | `rejectReason` / guidance | Token afterwards |
-| :--- | :--- | :--- | :--- | :--- |
-| `0000` | Token locked to this sale; payment requested from the COU | `ACCEPTED` | — | `TRIGGERED` |
-| `TRG01` | Token not found | `REJECTED` | `TOKEN_NOT_FOUND` | — |
-| `TRG02` | Trigger arrived after `expiresAt` | `REJECTED` | `TOKEN_EXPIRED` | `EXPIRED` |
-| `TRG03` | Token already closed | `REJECTED` | `TOKEN_CLOSED` | `CLOSED` |
-| `TRG04` | Token already used by another sale (a different `triggerId`): locked, in progress or paid | `ERROR` | Conflict — hold / reconcile, do not collect blindly | Unchanged |
-| `TRG05` | Biller, station, dispenser or lane differs from the precheck | `REJECTED` | `WRONG_DISPENSER` | `CLOSED` (`REJECTED`) |
-
----
-
-## Appendix C: Token Lifecycle
+## Appendix B: Token Lifecycle
 
 BBPS holds one token per sale attempt. Every change of state is a single conditional write, so each token has exactly one outcome. Final tokens are retained for audit and reconciliation.
 
