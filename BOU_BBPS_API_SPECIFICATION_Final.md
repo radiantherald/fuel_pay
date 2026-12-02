@@ -161,14 +161,14 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 | :--- | :--- | :--- | :--- |
 | `responseCode` | String(16) | Yes | `SUCCESS`, `NOT_ELIGIBLE` or `ERROR` |
 | `eligible` | Boolean | Yes | `true` only for `SUCCESS` |
-| `precheckRefId` | String(64) | Cond | If eligible. The token issued by BBPS (opaque to the biller), sent back in the trigger |
+| `precheckRefId` | String(35) | Cond | If eligible. The token issued by BBPS (opaque to the biller), sent back in the trigger |
 | `availableLimit` | String (Decimal, 2 d.p.) | Cond | If eligible. The most the pump may dispense in INR (2 decimal places): the preset for `AMOUNT`, the ceiling for `FULL_TANK` (rule in `API-BOU-BBPS-01`) |
 | `fuel.fillType` | String(16) | Cond | If eligible. `AMOUNT`: preset the pump to `availableLimit`. `FULL_TANK`: fill until the tank is full, stopping at `availableLimit` if it is reached first |
 | `fuel.fuelType` | String(8) | Cond | If eligible. The registered fuel family (`PETROL` or `DIESEL`); the pump opens only this family's nozzles, and the grade (e.g. XP95) is chosen at the pump |
 | `validitySeconds` | Integer | Cond | If eligible. Token life in seconds; the trigger must arrive within it. The pump's start timeout is separate |
 | `expiresAt` | String (ISO 8601, UTC) | Cond | If eligible. The same deadline as an absolute time, set by BBPS |
 | `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (see `API-BOU-BBPS-01`) |
-| `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation, auth, or upstream failure) |
+| `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation or upstream failure) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
 
@@ -344,7 +344,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `triggerId` | String(64) | Yes | Biller's sale ID, unique within the station; the same on every resend |
-| `precheckRefId` | String(64) | Yes | The token issued at precheck |
+| `precheckRefId` | String(35) | Yes | The token issued at precheck |
 | `amount` | String (Decimal, 2 d.p.) | Yes | Sale amount in INR (2 decimal places); more than `"0.00"` |
 | `startedAt` | String (ISO 8601, UTC) | Yes | Timestamp when nozzle was lifted (flow started) |
 | `completedAt` | String (ISO 8601, UTC) | Yes | Timestamp when nozzle was hung up |
@@ -390,12 +390,12 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-02`).
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `statusCode` | String(16) | Yes | `ACCEPTED` (payment started, not yet paid), `REJECTED` (token closed; collect payment the normal way while the vehicle is still at the pump) or `ERROR` (outcome unknown; resend) |
+| `statusCode` | String(16) | Yes | `ACCEPTED` (payment started, not yet paid), `REJECTED` (token invalid, expired or closed; collect payment manually while the vehicle is still at the pump) or `ERROR` (outcome unknown; resend) |
 | `triggerId` | String(64) | Yes | Echoed, so the gateway can clear its outbox |
-| `triggerRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: the `head.refId` the BOU sent to BBPS |
-| `precheckRefId` | String(64) | Cond | If `ACCEPTED` or `REJECTED`: echoed |
+| `triggerRefId` | String(35) | Cond | If `ACCEPTED` or `REJECTED`: the `head.refId` the BOU sent to BBPS |
+| `precheckRefId` | String(35) | Cond | If `ACCEPTED` or `REJECTED`: echoed |
 | `rejectReason` | String(32) | Cond | If `REJECTED`: `TOKEN_NOT_FOUND`, `TOKEN_EXPIRED`, `TOKEN_CLOSED` or `WRONG_DISPENSER` (see `API-BOU-BBPS-02`) |
-| `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation/auth failure, BBPS timeout requiring resend, or token conflict requiring hold/reconciliation) |
+| `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation failure, BBPS timeout requiring resend, or token conflict requiring hold/reconciliation) |
 | `errorMessage` | String(128) | Cond | If `ERROR`: human-readable error description |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
 
@@ -682,7 +682,7 @@ Tells the biller the sale is paid. It is sent only after BBPS has received the B
 | :--- | :--- | :--- | :--- |
 | `creditId` | String(64) | Yes | `CRD-` + the BBPS `txnReferenceId`; the same on every retry and for a repeated `E2` (BBPS → BOU) |
 | `triggerId` | String(64) | Yes | Biller's sale ID from the trigger |
-| `precheckRefId` | String(64) | Yes | The token issued at precheck |
+| `precheckRefId` | String(35) | Yes | The token issued at precheck |
 | `bbpsTxnRefId` | String(64) | Yes | BBPS `txnReferenceId`; used for complaints and settlement |
 | `amount` | String (Decimal, 2 d.p.) | Yes | Amount paid in INR (2 decimal places); equals the trigger's `amount` |
 | `paymentStatus` | String(16) | Yes | `SUCCESS` |
@@ -708,7 +708,7 @@ Tells the biller the sale is paid. It is sent only after BBPS has received the B
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `status` | String(16) | Yes | `CONFIRMED` (or `ERROR` if delivery/validation fails) |
+| `status` | String(16) | Yes | `CONFIRMED` |
 | `creditId` | String(64) | Yes | Echoed |
 | `invoiceNumber` | String(32) | Cond | If `CONFIRMED`: the station's GST invoice number; a repeat gets the same number |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
@@ -819,7 +819,7 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 | :--- | :--- | :--- | :--- |
 | `notificationId` | String(64) | Yes | BOU's notice ID; the same on every retry |
 | `triggerId` | String(64) | Yes | Biller's sale ID from the trigger |
-| `precheckRefId` | String(64) | Yes | The token issued at precheck |
+| `precheckRefId` | String(35) | Yes | The token issued at precheck |
 | `amount` | String (Decimal, 2 d.p.) | Yes | Unpaid amount in INR (2 decimal places): the trigger's `amount` |
 | `declineReason` | String(32) | Yes | `PAYMENT_DECLINED` or `PAYMENT_TIMEOUT` (causes in `API-BBPS-BOU-01`) |
 | `fallbackInstruction` | String(32) | Yes | `COLLECT_MANUAL_PAYMENT` |
@@ -844,7 +844,7 @@ Tells the biller that a sale with an `ACCEPTED` trigger won't be paid through Fu
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `status` | String(16) | Yes | `ACKNOWLEDGED` (or `ERROR` if delivery/validation fails) |
+| `status` | String(16) | Yes | `ACKNOWLEDGED` |
 | `notificationId` | String(64) | Yes | Echoed |
 | `laneStatus` | String(32) | Cond | If `ACKNOWLEDGED`: `MANUAL_PAYMENT_ACTIVE` (the sale is switched to manual payment) |
 | `timestamp` | String (ISO 8601, UTC) | Yes | Response time |
