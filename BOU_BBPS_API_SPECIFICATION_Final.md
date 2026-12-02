@@ -99,8 +99,8 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
     "fillType": "AMOUNT",
     "fuelType": "PETROL"
   },
-  "validitySeconds": 180,
-  "expiresAt": "2026-11-26T07:18:31.450Z",
+  "validitySeconds": 1800,
+  "expiresAt": "2026-11-26T07:45:31.450Z",
   "timestamp": "2026-11-26T07:15:31.450Z"
 }
 ```
@@ -126,7 +126,7 @@ Sent when a vehicle's tag is read at a specific pump, before the nozzle is autho
 | `availableLimit` | String (Decimal, 2 d.p.) | Cond | If eligible. The most the pump may dispense in INR (2 decimal places): the preset for `AMOUNT`, the ceiling for `FULL_TANK` (rule in `API-BOU-BBPS-VERIFY`) |
 | `fuel.fillType` | String(16) | Cond | If eligible. `AMOUNT`: preset the pump to `availableLimit`. `FULL_TANK`: fill until the tank is full, stopping at `availableLimit` if it is reached first |
 | `fuel.fuelType` | String(8) | Cond | If eligible. The registered fuel family (`PETROL` or `DIESEL`); the pump opens only this family's nozzles, and the grade (e.g. XP95) is chosen at the pump |
-| `validitySeconds` | Integer | Cond | If eligible. Token life in seconds; the trigger must arrive within it. The pump's start timeout is separate |
+| `validitySeconds` | Integer | Cond | If eligible. Token life in seconds before the trigger (`1800`, i.e. 30 min); the trigger must arrive within it. The pump's start timeout is separate |
 | `expiresAt` | String (ISO 8601, UTC) | Cond | If eligible. The same deadline as an absolute time, set by BBPS |
 | `declineReason` | String(32) | Cond | If `NOT_ELIGIBLE`: `NOT_REGISTERED`, `REGISTRATION_PAUSED`, `LIMIT_EXHAUSTED`, `BILLER_NOT_ELIGIBLE`, `ACTIVE_TOKEN`, `PAYMENT_UNAVAILABLE` or `SYSTEM_TIMEOUT` (see `API-BOU-BBPS-VERIFY`) |
 | `errorCode` | String(16) | Cond | If `ERROR`: BOU-defined error code (e.g. validation or upstream failure) |
@@ -205,8 +205,8 @@ The BOU passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserI
     "fillType": "AMOUNT",
     "fuelType": "PETROL"
   },
-  "validitySeconds": 180,
-  "expiresAt": "2026-11-26T12:48:30+05:30",
+  "validitySeconds": 1800,
+  "expiresAt": "2026-11-26T13:15:30+05:30",
   "rspCd": "0000"
 }
 ```
@@ -238,7 +238,7 @@ The BOU passes `fastagId` and `fuel.*` (`stationCode`, `laneNumber`, `dispenserI
 | `availableLimit` | String (Decimal, 2 d.p.) | Cond | If eligible. Maximum authorized amount in INR (2 decimal places) |
 | `fuel.fillType` | String(16) | Cond | If eligible. `AMOUNT` or `FULL_TANK` |
 | `fuel.fuelType` | String(8) | Cond | If eligible. Registered fuel family (`PETROL` or `DIESEL`) |
-| `validitySeconds` | Integer | Cond | If eligible. Token life in seconds, counted from this response (e.g. `180`) |
+| `validitySeconds` | Integer | Cond | If eligible. Token life in seconds before the trigger, counted from this response (e.g. `1800`, i.e. 30 min) |
 | `expiresAt` | String (ISO 8601, +05:30) | Cond | If eligible. The same deadline as an absolute time |
 | `declineReason` | String(32) | Cond | If not eligible (see Precheck Decline Codes below) |
 | `rspCd` | String(5) | Yes | `0000`, or `FA01`–`FA06` (see Precheck Decline Codes below) |
@@ -278,7 +278,7 @@ sequenceDiagram
             BOU-->>BLR: ACCEPTED (payment started, not yet paid)
             BBPS->>COU: Request payment for locked token
         else Path B (Failure Path) - Token expired or invalid
-            BBPS-->>BOU: REJECTED (e.g. TRG02 TOKEN_EXPIRED)
+            BBPS-->>BOU: REJECTED (e.g. TRG05 WRONG_DISPENSER)
             BOU-->>BLR: REJECTED (collect payment manually)
         end
     end
@@ -366,7 +366,7 @@ The BOU forwards these values to BBPS unchanged (`API-BOU-BBPS-TRIGGER`).
   "triggerId": "TRG-ST1-20261126-0992",
   "triggerRefId": "R3WN8YKD5PXG1TQZ7CBM4AVL9HE63301252",
   "precheckRefId": "FAPC20261126000777",
-  "rejectReason": "TOKEN_EXPIRED",
+  "rejectReason": "WRONG_DISPENSER",
   "timestamp": "2026-11-26T07:22:45.900Z"
 }
 ```
@@ -466,7 +466,7 @@ The BOU passes `triggerId`, `amount`, and `fuel.*` (`stationCode`, `laneNumber`,
     "ver": "1.0"
   },
   "status": "REJECTED",
-  "rspCd": "TRG02"
+  "rspCd": "TRG05"
 }
 ```
 
